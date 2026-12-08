@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Mail, Lock, X, Zap, ChefHat, Building2, Eye, EyeOff } from 'lucide-react';
+import { ShieldCheck, UserRound, Lock, X, Zap, ChefHat, Building2, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
+import { demoUsernames, demoPassword, demoPresetsEnabled, type DemoRole } from './demoAccounts';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -9,25 +10,25 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const { login, isLoading, error } = useAuthStore();
-  const [email, setEmail] = useState('owner@aura.io');
-  const [password, setPassword] = useState('password123');
+  const [identifier, setIdentifier] = useState(demoPresetsEnabled ? demoUsernames.owner : '');
+  const [password, setPassword] = useState(demoPresetsEnabled ? demoPassword : '');
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<'owner' | 'cashier' | 'chef' | 'admin'>('owner');
+  const [selectedRole, setSelectedRole] = useState<DemoRole>('owner');
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const success = await login(email, password);
+    const success = await login(identifier, password);
     if (success) {
       onClose();
     }
   };
 
-  const setPreset = (role: 'owner' | 'cashier' | 'chef' | 'admin', em: string) => {
+  const setPreset = (role: DemoRole) => {
     setSelectedRole(role);
-    setEmail(em);
-    setPassword('password123');
+    setIdentifier(demoUsernames[role]);
+    setPassword(demoPassword);
   };
 
   return (
@@ -60,98 +61,103 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         )}
 
         {/* 1-Click Role Presets */}
-        <div className="space-y-2">
-          <p className="text-[11px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-            1-Click Demo Accounts
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setPreset('owner', 'owner@aura.io')}
-              className={`p-2.5 rounded-xl border text-left transition-all ${
-                selectedRole === 'owner'
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
-                  : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-xs">Tenant Owner</span>
-                <Building2 className="w-3.5 h-3.5 opacity-70" />
-              </div>
-              <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'owner' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                owner@aura.io
-              </p>
-            </button>
+        {demoPresetsEnabled && (
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
+              1-Click Demo Accounts
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPreset('owner')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  selectedRole === 'owner'
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">Tenant Owner</span>
+                  <Building2 className="w-3.5 h-3.5 opacity-70" />
+                </div>
+                <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'owner' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                  {demoUsernames.owner}
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPreset('cashier', 'cashier@aura.io')}
-              className={`p-2.5 rounded-xl border text-left transition-all ${
-                selectedRole === 'cashier'
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
-                  : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-xs">POS Cashier</span>
-                <Zap className="w-3.5 h-3.5 opacity-70" />
-              </div>
-              <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'cashier' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                cashier@aura.io
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreset('cashier')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  selectedRole === 'cashier'
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">POS Cashier</span>
+                  <Zap className="w-3.5 h-3.5 opacity-70" />
+                </div>
+                <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'cashier' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                  {demoUsernames.cashier}
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPreset('chef', 'chef@aura.io')}
-              className={`p-2.5 rounded-xl border text-left transition-all ${
-                selectedRole === 'chef'
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
-                  : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-xs">Head Chef</span>
-                <ChefHat className="w-3.5 h-3.5 opacity-70" />
-              </div>
-              <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'chef' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                chef@aura.io
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreset('chef')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  selectedRole === 'chef'
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">Head Chef</span>
+                  <ChefHat className="w-3.5 h-3.5 opacity-70" />
+                </div>
+                <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'chef' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                  {demoUsernames.chef}
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPreset('admin', 'admin@aura.io')}
-              className={`p-2.5 rounded-xl border text-left transition-all ${
-                selectedRole === 'admin'
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
-                  : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-xs">Super Admin</span>
-                <ShieldCheck className="w-3.5 h-3.5 opacity-70" />
-              </div>
-              <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'admin' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                admin@aura.io
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreset('admin')}
+                className={`p-2.5 rounded-xl border text-left transition-all ${
+                  selectedRole === 'admin'
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white shadow-sm'
+                    : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-xs">Super Admin</span>
+                  <ShieldCheck className="w-3.5 h-3.5 opacity-70" />
+                </div>
+                <p className={`text-[10px] font-mono truncate mt-0.5 ${selectedRole === 'admin' ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                  {demoUsernames.admin}
+                </p>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Form Inputs */}
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div>
             <label className="font-semibold text-zinc-800 dark:text-zinc-200 mb-1.5 block">
-              Email Address
+              Username or Email
             </label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
+              <UserRound className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
               <input
-                type="email"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white font-medium focus:outline-none focus:border-zinc-900 dark:focus:border-white"
               />
             </div>
@@ -165,6 +171,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               <Lock className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

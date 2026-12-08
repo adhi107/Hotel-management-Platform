@@ -28,7 +28,7 @@ class KitchenService:
         # Enrich orders with timing data for SLA tracking
         now = datetime.now(timezone.utc)
         for order in orders:
-            created = order.get("created_at")
+            created = order.get("approved_at") or order.get("created_at")
             if created:
                 try:
                     if isinstance(created, str):
@@ -62,7 +62,7 @@ class KitchenService:
     async def update_ticket_status(self, order_id: str, new_status: str) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
-        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
+        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id, "status": {"$ne": "pending_approval"}})
         if not order:
             raise NotFoundException("Order", order_id)
 
@@ -75,8 +75,8 @@ class KitchenService:
         elif new_status == "completed":
             update_data["completed_at"] = datetime.now(timezone.utc).isoformat()
 
-        await self.orders_col.update_one({"id": order_id}, {"$set": update_data})
-        updated = await self.orders_col.find_one({"id": order_id})
+        await self.orders_col.update_one({"id": order_id, "tenant_id": tenant_id}, {"$set": update_data})
+        updated = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
 
         if branch_id:
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:kds", {"event": "TICKET_STATUS_CHANGED", "data": updated})
@@ -87,7 +87,7 @@ class KitchenService:
     async def update_item_status(self, order_id: str, item_id: str, new_status: str) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
-        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
+        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id, "status": {"$ne": "pending_approval"}})
         if not order:
             raise NotFoundException("Order", order_id)
 
@@ -102,10 +102,10 @@ class KitchenService:
         order_status = "ready" if all_ready else "preparing"
 
         await self.orders_col.update_one(
-            {"id": order_id},
+            {"id": order_id, "tenant_id": tenant_id},
             {"$set": {"items": items, "status": order_status, "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
-        updated = await self.orders_col.find_one({"id": order_id})
+        updated = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
 
         if branch_id:
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:kds", {"event": "ITEM_STATUS_CHANGED", "data": updated})
@@ -116,7 +116,7 @@ class KitchenService:
         """Fast bump a ticket to completed"""
         tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
-        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
+        order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id, "status": {"$ne": "pending_approval"}})
         if not order:
             raise NotFoundException("Order", order_id)
 
@@ -130,10 +130,10 @@ class KitchenService:
                     itm["prepared_at"] = now
 
         await self.orders_col.update_one(
-            {"id": order_id},
+            {"id": order_id, "tenant_id": tenant_id},
             {"$set": {"items": items, "status": "ready", "ready_at": now, "updated_at": now}}
         )
-        updated = await self.orders_col.find_one({"id": order_id})
+        updated = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
 
         if branch_id:
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:kds", {"event": "TICKET_BUMPED", "data": updated})

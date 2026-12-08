@@ -1,6 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { formatAmount, getCurrencySymbol } from '../../utils/currency';
+import { formatOrderDateTime } from '../../utils/orderDateTime';
+import { OrderBill, useOrderBill } from '../orders/OrderBill';
+import { LiveOrderDetails, livePeriods, orderTypeLabels, paymentLabel, type LiveDetailSelection, type LivePeriod } from './LiveOrderDetails';
 import {
-  Activity, TrendingUp, DollarSign, ShoppingBag, Clock,
+  Activity, TrendingUp, IndianRupee, ShoppingBag, Clock,
   Users, BarChart3, CheckCircle2, AlertTriangle, Timer,
   Target, Receipt, Flame, CreditCard, Banknote, Smartphone,
   BookOpen, Package, Zap, ChefHat, LayoutGrid, RefreshCw,
@@ -22,7 +26,7 @@ interface LiveOpsData {
   cancelled_orders: number; recent_revenue_1h: number; recent_orders_1h: number;
   total_customers: number; payment_split: Record<string, number>;
   top_live_items: { name: string; qty: number }[];
-  order_types: Record<string, number>; live_feed: any[];
+  order_types: Record<string, number>; live_feed: FeedOrder[];
   sla_ok: number; sla_breach: number; avg_order_value: number;
 }
 
@@ -61,7 +65,7 @@ const KpiCard: React.FC<{
 
   return (
     <button
-      onClick={onClick}
+      type="button" aria-haspopup="dialog" onClick={onClick}
       style={{ border: styles.border, backgroundColor: 'var(--bg-surface)', boxShadow: 'var(--shadow-sm)' }}
       className="w-full text-left rounded-xl p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3.5 transition-all hover:shadow-md hover:translate-y-[-1px] active:translate-y-0 active:shadow-sm cursor-pointer group min-w-0 overflow-hidden"
     >
@@ -133,73 +137,87 @@ const ExportBtn: React.FC<{ liveOps: LiveOpsData | null; currency: string }> = (
 };
 
 /* ── Live Feed Row ───────────────────────────────────────────────── */
-const FeedRow: React.FC<{ order: any; currency: string }> = ({ order, currency }) => {
-  const elapsed = order.created_at
-    ? Math.floor((Date.now() - new Date(order.created_at).getTime()) / 60000) : 0;
-  return (
-    <div className="flex items-center gap-3 px-4 py-3 border-b last:border-0 hover:bg-[var(--bg-surface-subtle)] transition-colors"
-      style={{ borderColor: 'var(--border-subtle)' }}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="font-mono font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
-            #{order.order_number}
-          </span>
-          <span className="badge-neutral text-[10px]">{order.order_type?.replace('_', ' ')}</span>
-          {order.table_number && (
-            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>T{order.table_number}</span>
-          )}
-        </div>
-        <p className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-          {order.customer_name || 'Walk-in'} · {order.items_count} item{order.items_count !== 1 ? 's' : ''}
-        </p>
-      </div>
-      <div className="text-right flex-shrink-0">
-        <p className="text-sm font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-          {currency}{order.grand_total?.toFixed(2)}
-        </p>
-        <p className="text-[10px]" style={{ color: 'var(--text-faint)' }}>
-          {elapsed < 1 ? 'Just now' : `${elapsed}m ago`}
-        </p>
-      </div>
-      <StatusBadge status={order.status} />
-    </div>
-  );
+type FeedOrder = {
+  id: string;
+  order_number: string;
+  order_type: string;
+  table_number?: string;
+  customer_name?: string;
+  items_count: number;
+  created_at?: string;
+  grand_total: number;
+  status: string;
 };
+
+const FeedRow: React.FC<{ order: FeedOrder; currency: string; onOpen: () => void; busy: boolean }> = ({ order, currency, onOpen, busy }) => (
+  <button type="button" onClick={onOpen} aria-label={`View order ${order.order_number}`} aria-busy={busy}
+    className="w-full flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-left border-b border-aura-border last:border-0 hover:bg-aura-dark">
+    <span className="min-w-0 flex-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <strong className="text-xs">#{order.order_number}</strong>
+        <span className="badge-neutral">{order.order_type?.replace(/_/g, ' ')}</span>
+        {order.table_number && <span className="text-xs text-aura-muted">{order.table_number}</span>}
+      </span>
+      <span className="block text-xs text-aura-muted mt-1">{order.customer_name || 'Walk-in'} · {order.items_count} items</span>
+      <time className="block text-xs text-aura-muted mt-0.5" dateTime={order.created_at}>{formatOrderDateTime(order.created_at)}</time>
+    </span>
+    <span className="text-right">
+      <strong className="block text-sm tabular-nums">{formatAmount(order.grand_total ?? 0, currency)}</strong>
+      <StatusBadge status={order.status} />
+    </span>
+    <ChevronRight size={16} className="shrink-0 text-aura-muted hidden sm:block" aria-hidden="true" />
+  </button>
+);
 
 /* ── Main Component ──────────────────────────────────────────────── */
 export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) => {
-  const { tenant } = useAuthStore();
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const { tenant, activeBranchId } = useAuthStore();
+  const [period, setPeriod] = useState<LivePeriod>('all');
+  const [selection, setSelection] = useState<LiveDetailSelection | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const fetchVersion = useRef(0);
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
+  const { bill, openingBill, billError, openBill, closeBill } = useOrderBill();
   const [liveOps, setLiveOps] = useState<LiveOpsData | null>(null);
   const [heatmap, setHeatmap] = useState<HeatmapSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastUpdate, setLastUpdate] = useState(new Date());
 
   const fetchData = useCallback(async () => {
+    const version = ++fetchVersion.current;
     try {
       const [liveRes, heatRes] = await Promise.all([
-        api.get('/reports/live-ops'),
-        api.get('/reports/hourly-heatmap'),
+        api.get('/reports/live-ops', { params: { period } }),
+        api.get('/reports/hourly-heatmap', { params: { period } }),
       ]);
+      if (version !== fetchVersion.current) return;
+      setLoadError(false);
       setLiveOps(liveRes.data.data);
       setHeatmap(heatRes.data.data?.heatmap || []);
       setLastUpdate(new Date());
-    } catch (err) { console.error('Live ops error:', err); }
-    finally { setLoading(false); }
-  }, []);
+    } catch {
+      if (version === fetchVersion.current) setLoadError(true);
+    } finally {
+      if (version === fetchVersion.current) setLoading(false);
+    }
+  }, [period, activeBranchId]);
 
   useEffect(() => {
-    fetchData();
+    setLiveOps(null);
+    setHeatmap([]);
+    setLoading(true);
+    void fetchData();
     const id = setInterval(fetchData, 8000);
-    return () => clearInterval(id);
+    return () => { clearInterval(id); fetchVersion.current++; };
   }, [fetchData]);
 
-  const paymentData = liveOps
-    ? Object.entries(liveOps.payment_split).map(([name, value]) => ({ name, value: Math.round(value as number) })).filter(d => d.value > 0)
-    : [];
-
   const slaTotal = (liveOps?.sla_ok || 0) + (liveOps?.sla_breach || 0);
-  const slaCompliance = slaTotal > 0 ? Math.round((liveOps!.sla_ok / slaTotal) * 100) : 100;
+  const slaCompliance = slaTotal > 0 ? Math.round((liveOps!.sla_ok / slaTotal) * 100) : null;
+  const openHour = (hour: number) => {
+    const time = String(hour).padStart(2, '0');
+    setSelection({ metric: 'orders', title: 'Orders at ' + time + ':00', hour });
+  };
+  const openOrder = (id: string) => void openBill(id, '/pos/orders/' + encodeURIComponent(id) + '/bill');
 
   if (loading) {
     return (
@@ -222,17 +240,21 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
         <div>
           <h1 className="text-xl font-semibold flex items-center gap-2.5" style={{ color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
             <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
-              style={{ background: 'var(--color-primary)', boxShadow: '0 2px 8px rgba(29,78,216,0.25)' }}>
+              style={{ background: 'var(--color-action)', boxShadow: 'var(--shadow-sm)' }}>
               <Activity className="w-4 h-4 text-white" />
             </div>
-            Live Operations Center
+            Live overview
           </h1>
           <p className="text-xs mt-1 flex items-center gap-1.5 ml-10" style={{ color: 'var(--text-muted)' }}>
             <span className="w-1.5 h-1.5 rounded-full animate-pulse inline-block" style={{ background: 'var(--color-success)' }} />
-            Auto-refresh every 8s · Last updated {lastUpdate.toLocaleTimeString()}
+            Last updated {lastUpdate.toLocaleTimeString()}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Date range" className="input-base w-auto min-h-10" value={period}
+            onChange={event => setPeriod(event.target.value as LivePeriod)}>
+            {Object.entries(livePeriods).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
           <button onClick={fetchData} className="btn-ghost">
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -245,13 +267,15 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
         </div>
       </div>
 
+      {loadError && <p className="alert-danger" role="alert">Couldn’t refresh Live overview. Try Refresh.</p>}
+
       {/* ── Late orders alert banner ─────────────────────────────── */}
       {(liveOps?.sla_breach || 0) > 0 && (
         <div className="alert-danger flex items-center gap-3 animate-slide-in-up rounded-xl">
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <div className="text-xs">
             <span className="font-bold">{liveOps?.sla_breach} Late Order{(liveOps?.sla_breach || 0) > 1 ? 's' : ''} Active</span>
-            <span className="ml-2 opacity-80 hidden sm:inline">Exceeded prep time target. Review kitchen screen immediately.</span>
+            <span className="ml-2 opacity-80 hidden sm:inline">These orders are taking longer than planned. Check the kitchen.</span>
           </div>
           <button onClick={() => onNavigate?.('kds')} className="ml-auto flex items-center gap-1 text-xs font-bold shrink-0 hover:underline cursor-pointer">
             View Kitchen <ChevronRight className="w-3.5 h-3.5" />
@@ -266,14 +290,14 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
           value={`${currency}${Math.round(liveOps?.total_revenue || 0).toLocaleString('en-IN')}`}
           sub={`${currency}${Math.round(liveOps?.recent_revenue_1h || 0)} in last hour`}
           icon={TrendingUp} type="default"
-          onClick={() => onNavigate?.('reports')}
+          onClick={() => setSelection({ metric: 'revenue', title: 'Total revenue' })}
         />
         <KpiCard
           title="Net Profit"
           value={`${currency}${Math.round(liveOps?.net_profit || 0).toLocaleString('en-IN')}`}
           sub={`${liveOps?.profit_margin_pct || 0}% margin`}
-          icon={DollarSign} type="success"
-          onClick={() => onNavigate?.('day-close')}
+          icon={IndianRupee} type="success"
+          onClick={() => setSelection({ metric: 'profit', title: 'Net profit' })}
         />
         <KpiCard
           title="Active Orders"
@@ -281,30 +305,31 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
           sub={`${liveOps?.recent_orders_1h || 0} in last hour`}
           icon={Activity}
           type={(liveOps?.active_orders || 0) > 10 ? 'warning' : 'default'}
-          onClick={() => onNavigate?.('orders')}
+          onClick={() => setSelection({ metric: 'active', title: 'Active orders' })}
         />
         <KpiCard
           title="Avg Order Value"
           value={`${currency}${Math.round(liveOps?.avg_order_value || 0).toLocaleString('en-IN')}`}
-          sub={`${liveOps?.completed_orders || 0} finished today`}
+          sub={`${liveOps?.completed_orders || 0} finished`}
           icon={ShoppingBag} type="default"
-          onClick={() => onNavigate?.('orders')}
+          onClick={() => setSelection({ metric: 'average', title: 'Average order value' })}
         />
       </div>
 
       {/* ── Secondary stats row ─────────────────────────────────── */}
       <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
         {[
-          { label: 'Total Orders',    value: liveOps?.total_orders || 0,    color: 'var(--color-primary)',  bg: 'var(--color-primary-light)',  icon: Receipt },
-          { label: 'Finished Orders', value: liveOps?.completed_orders || 0, color: 'var(--color-success)', bg: 'var(--color-success-light)',  icon: CheckCircle2 },
-          { label: 'Cancelled',       value: liveOps?.cancelled_orders || 0, color: 'var(--color-danger)',  bg: 'var(--color-danger-light)',   icon: AlertTriangle },
-          { label: 'Customers Served',value: liveOps?.total_customers || 0,  color: 'var(--color-primary)', bg: 'var(--color-primary-light)',  icon: Users },
-          { label: 'Orders On Time',  value: `${slaCompliance}%`,            color: slaCompliance >= 90 ? 'var(--color-success)' : 'var(--color-warning)', bg: slaCompliance >= 90 ? 'var(--color-success-light)' : 'var(--color-warning-light)', icon: Target },
-          { label: 'Late Orders',     value: liveOps?.sla_breach || 0,       color: (liveOps?.sla_breach || 0) > 0 ? 'var(--color-danger)' : 'var(--color-success)', bg: (liveOps?.sla_breach || 0) > 0 ? 'var(--color-danger-light)' : 'var(--color-success-light)', icon: Timer },
+          { metric: 'orders' as const, label: 'Total Orders',    value: liveOps?.total_orders || 0,    color: 'var(--color-primary)',  bg: 'var(--color-primary-light)',  icon: Receipt },
+          { metric: 'finished' as const, label: 'Finished Orders', value: liveOps?.completed_orders || 0, color: 'var(--color-success)', bg: 'var(--color-success-light)',  icon: CheckCircle2 },
+          { metric: 'cancelled' as const, label: 'Cancelled',       value: liveOps?.cancelled_orders || 0, color: 'var(--color-danger)',  bg: 'var(--color-danger-light)',   icon: AlertTriangle },
+          { metric: 'customers' as const, label: 'Customers Served',value: liveOps?.total_customers || 0,  color: 'var(--color-primary)', bg: 'var(--color-primary-light)',  icon: Users },
+          { metric: 'on_time' as const, label: 'Orders On Time',  value: slaCompliance == null ? '—' : `${slaCompliance}%`,            color: (slaCompliance ?? 100) >= 90 ? 'var(--color-success)' : 'var(--color-warning)', bg: (slaCompliance ?? 100) >= 90 ? 'var(--color-success-light)' : 'var(--color-warning-light)', icon: Target },
+          { metric: 'late' as const, label: 'Late Orders',     value: liveOps?.sla_breach || 0,       color: (liveOps?.sla_breach || 0) > 0 ? 'var(--color-danger)' : 'var(--color-success)', bg: (liveOps?.sla_breach || 0) > 0 ? 'var(--color-danger-light)' : 'var(--color-success-light)', icon: Timer },
         ].map((s, i) => {
           const Icon = s.icon;
           return (
-            <div key={i} className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl"
+            <button type="button" key={s.metric} aria-haspopup="dialog" onClick={() => setSelection({ metric: s.metric, title: s.label })}
+              className="flex items-center gap-2 px-2.5 py-2.5 rounded-xl text-left hover:shadow-md"
               style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
               <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: s.bg }}>
                 <Icon className="w-3.5 h-3.5" style={{ color: s.color }} />
@@ -313,7 +338,7 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                 <p className="text-sm font-bold tabular-nums" style={{ color: s.color }}>{s.value}</p>
                 <p className="text-[10px] leading-tight" style={{ color: 'var(--text-muted)' }}>{s.label}</p>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -321,18 +346,19 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
       {/* ── Today at a Glance — simple insight row ──────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 
-        {/* Best Selling Category Today */}
-        <div className="rounded-xl p-4" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
+        {/* Top selling items */}
+        <div className="relative rounded-xl p-4 hover:shadow-md" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
           <div className="flex items-center gap-2 mb-3">
             <Flame className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--color-warning)' }} />
-            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>Top Selling Items Right Now</h3>
+            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}><button type="button" aria-haspopup="dialog" className="live-card-trigger text-left hover:underline" onClick={() => setSelection({ metric: 'items', title: 'Top selling items' })}>Top selling items</button></h3>
           </div>
           {liveOps?.top_live_items?.length ? (
             <div className="space-y-2">
               {liveOps.top_live_items.slice(0, 4).map((item, i) => {
                 const max = liveOps.top_live_items[0]?.qty || 1;
                 return (
-                  <div key={i} className="space-y-0.5">
+                  <button type="button" key={item.name} className="relative z-[1] w-full space-y-0.5 rounded-md text-left hover:bg-aura-dark"
+                    aria-haspopup="dialog" onClick={() => setSelection({ metric: 'items', title: item.name, item: item.name })}>
                     <div className="flex justify-between text-xs">
                       <span className="font-medium truncate max-w-[150px]" style={{ color: 'var(--text-secondary)' }}>{item.name}</span>
                       <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>{item.qty} sold</span>
@@ -341,23 +367,23 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                       <div style={{ width: `${(item.qty / max) * 100}%`, background: i === 0 ? 'var(--color-warning)' : 'var(--color-primary)', transition: 'width 0.5s ease' }}
                         className="h-full rounded-full" />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           ) : (
-            <p className="text-xs py-3 text-center" style={{ color: 'var(--text-muted)' }}>No active items yet</p>
+            <p className="text-xs py-3 text-center" style={{ color: 'var(--text-muted)' }}>No sales in this period</p>
           )}
-          <button onClick={() => onNavigate?.('menu')} className="btn-ghost w-full mt-3 text-[11px]">
-            Manage Menu <ChevronRight className="w-3.5 h-3.5" />
+          <button type="button" onClick={() => setSelection({ metric: 'items', title: 'Top selling items' })} className="btn-ghost relative z-[1] w-full mt-3 text-[11px]">
+            View items <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* How Customers Paid */}
-        <div className="rounded-xl p-4" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
+        <div className="relative rounded-xl p-4 hover:shadow-md" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
           <div className="flex items-center gap-2 mb-3">
             <CreditCard className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--color-primary)' }} />
-            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>How Customers Paid Today</h3>
+            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}><button type="button" aria-haspopup="dialog" className="live-card-trigger text-left hover:underline" onClick={() => setSelection({ metric: 'payments', title: 'How customers paid' })}>How customers paid</button></h3>
           </div>
           {liveOps && Object.entries(liveOps.payment_split).filter(([, v]) => (v as number) > 0).length > 0 ? (
             <div className="space-y-2.5">
@@ -373,37 +399,39 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                   };
                   const barColors = ['var(--color-primary)', 'var(--color-success)', 'var(--color-warning)', 'var(--text-muted)'];
                   return (
-                    <div key={method} className="space-y-0.5">
+                    <button key={method} type="button" aria-haspopup="dialog" aria-label={paymentLabel(method) + ' orders'}
+                      onClick={() => setSelection({ metric: 'payments', title: paymentLabel(method) + ' orders', payment: method })}
+                      className="relative z-[1] w-full space-y-0.5 rounded-md text-left hover:bg-aura-dark">
                       <div className="flex items-center justify-between text-xs">
                         <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
-                          <span style={{ color: 'var(--text-muted)' }}>{icons[method]}</span>
-                          {method}
+                          <span style={{ color: 'var(--text-muted)' }}>{icons[paymentLabel(method)]}</span>
+                          {paymentLabel(method)}
                         </div>
                         <span className="font-semibold tabular-nums text-[11px]" style={{ color: 'var(--text-primary)' }}>
-                          {currency}{(amount as number).toLocaleString()} <span style={{ color: 'var(--text-muted)' }}>({pct}%)</span>
+                          {formatAmount(amount, currency)} <span style={{ color: 'var(--text-muted)' }}>({pct}%)</span>
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full" style={{ background: 'var(--color-neutral-light)' }}>
                         <div style={{ width: `${pct}%`, background: barColors[i % barColors.length], transition: 'width 0.6s ease' }}
                           className="h-full rounded-full" />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
             </div>
           ) : (
             <p className="text-xs py-3 text-center" style={{ color: 'var(--text-muted)' }}>No payments yet</p>
           )}
-          <button onClick={() => onNavigate?.('day-close')} className="btn-ghost w-full mt-3 text-[11px]">
-            View End of Day <ChevronRight className="w-3.5 h-3.5" />
+          <button type="button" onClick={() => setSelection({ metric: 'payments', title: 'Payments' })} className="btn-ghost relative z-[1] w-full mt-3 text-[11px]">
+            View payments <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {/* Order Type Breakdown */}
-        <div className="rounded-xl p-4" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
+        <div className="relative rounded-xl p-4 hover:shadow-md" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-xs)' }}>
           <div className="flex items-center gap-2 mb-3">
             <ShoppingBag className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--color-primary)' }} />
-            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>Order Types Today</h3>
+            <h3 className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}><button type="button" aria-haspopup="dialog" className="live-card-trigger text-left hover:underline" onClick={() => setSelection({ metric: 'types', title: 'Order types' })}>Order types</button></h3>
           </div>
           {liveOps && Object.entries(liveOps.order_types).filter(([, v]) => (v as number) > 0).length > 0 ? (
             <div className="space-y-2">
@@ -413,33 +441,35 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                 .map(([type, count], i) => {
                   const total = Object.values(liveOps.order_types).reduce((s, v) => s + (v as number), 0);
                   const pct   = total > 0 ? Math.round(((count as number) / total) * 100) : 0;
-                  const readableType: Record<string, string> = {
-                    dine_in: 'Dine In (Sit down)', takeaway: 'Takeaway / Parcel',
-                    delivery: 'Home Delivery', quick_sale: 'Counter Sale', qr_order: 'QR / Online',
-                  };
                   const typeColors = ['var(--color-primary)', 'var(--color-success)', 'var(--color-warning)', 'var(--text-muted)'];
                   return (
-                    <div key={type} className="space-y-0.5">
+                    <button key={type} type="button" aria-haspopup="dialog" aria-label={(orderTypeLabels[type] || type) + ' orders'}
+                      onClick={() => setSelection({ metric: 'types', title: (orderTypeLabels[type] || type) + ' orders', orderType: type })}
+                      className="relative z-[1] w-full space-y-0.5 rounded-md text-left hover:bg-aura-dark">
                       <div className="flex justify-between text-[11px]">
-                        <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>{readableType[type] || type}</span>
+                        <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>{orderTypeLabels[type] || type}</span>
                         <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>{count} ({pct}%)</span>
                       </div>
                       <div className="h-1.5 rounded-full" style={{ background: 'var(--color-neutral-light)' }}>
                         <div style={{ width: `${pct}%`, background: typeColors[i % typeColors.length], transition: 'width 0.5s ease' }}
                           className="h-full rounded-full" />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
             </div>
           ) : (
             <p className="text-xs py-3 text-center" style={{ color: 'var(--text-muted)' }}>No orders yet</p>
           )}
-          <button onClick={() => onNavigate?.('orders')} className="btn-ghost w-full mt-3 text-[11px]">
-            See All Orders <ChevronRight className="w-3.5 h-3.5" />
+          <button type="button" onClick={() => setSelection({ metric: 'types', title: 'Order types' })} className="btn-ghost relative z-[1] w-full mt-3 text-[11px]">
+            View order types <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
+
+      {selection && <LiveOrderDetails selection={selection} period={period} currency={currency} branchId={activeBranchId}
+        onClose={() => setSelection(null)} onOrder={openOrder} onSelect={setSelection} billError={billError} />}
+      {bill && <OrderBill bill={bill} onClose={closeBill} />}
 
       {/* ── Main Content Grid ───────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -452,20 +482,21 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                 <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: 'var(--color-success)' }} />
                 <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Latest Orders</h3>
               </div>
-              <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>Most recent 10 orders — updates every 8 seconds</p>
             </div>
             <button onClick={() => onNavigate?.('orders')} className="btn-ghost text-xs flex items-center gap-1">
               View All <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
+          {billError && <p className="alert-danger m-2" role="alert">Couldn’t open the order. Try again.</p>}
           {liveOps?.live_feed?.length ? (
             liveOps.live_feed.map((order, i) => (
-              <FeedRow key={order.id || i} order={order} currency={currency} />
+              <FeedRow key={order.id || i} order={order} currency={currency} busy={openingBill === order.id}
+                onOpen={() => openOrder(order.id)} />
             ))
           ) : (
             <div className="py-12 text-center">
               <Receipt className="w-8 h-8 mx-auto mb-2 opacity-30" style={{ color: 'var(--text-muted)' }} />
-              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No orders yet today</p>
+              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No orders in this period</p>
             </div>
           )}
         </div>
@@ -500,7 +531,7 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
           <div className="rounded-xl p-4" style={{ background: 'var(--color-primary-light)', border: '1px solid color-mix(in srgb, var(--color-primary) 25%, transparent)', boxShadow: 'var(--shadow-xs)' }}>
             <div className="flex items-center gap-2 mb-2">
               <TrendingUp className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
-              <h3 className="text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>Today's Profit Summary</h3>
+              <h3 className="text-xs font-semibold" style={{ color: 'var(--color-primary)' }}>Profit summary</h3>
             </div>
             <p className="text-[22px] font-bold tabular-nums" style={{ color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
               {currency}{(liveOps?.net_profit || 0).toLocaleString()}
@@ -508,7 +539,7 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
               {liveOps?.profit_margin_pct || 0}% profit margin on {currency}{(liveOps?.total_revenue || 0).toLocaleString()} revenue
             </p>
-            <button onClick={() => onNavigate?.('day-close')} className="btn-ghost w-full mt-3 text-[11px] justify-center">
+            <button onClick={() => setSelection({ metric: 'profit', title: 'Net profit' })} className="btn-ghost w-full mt-3 text-[11px] justify-center">
               See Full Breakdown <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -520,10 +551,13 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
         <div className="rounded-xl p-5" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', boxShadow: 'var(--shadow-sm)' }}>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Hourly Revenue — Today</h3>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>Revenue by hour. Green = peak, amber = moderate, gray = low</p>
+              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Hourly revenue</h3>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>Select an hour to view its orders.</p>
             </div>
-            <Clock className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+            <select aria-label="View hour" className="input-base w-auto min-h-10" value="" onChange={event => { if (event.target.value !== '') openHour(Number(event.target.value)); }}>
+              <option value="">View hour</option>
+              {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}
+            </select>
           </div>
           <div className="h-44">
             <ResponsiveContainer width="100%" height="100%">
@@ -541,7 +575,8 @@ export const OwnerLiveOpsView: React.FC<OwnerLiveOpsProps> = ({ onNavigate }) =>
                   }}
                   formatter={(v: any) => [`${currency}${v}`, 'Revenue']}
                 />
-                <Bar dataKey="revenue" radius={[4, 4, 0, 0]} maxBarSize={38}>
+                <Bar dataKey="revenue" radius={[4, 4, 0, 0]} maxBarSize={38} cursor="pointer"
+                  onClick={entry => { const hour = entry?.payload?.hour || entry?.hour; if (hour) openHour(Number(hour.slice(0, 2))); }}>
                   {heatmap.map((entry, i) => (
                     <Cell key={i} fill={
                       entry.intensity > 0.7 ? 'var(--color-success)' :

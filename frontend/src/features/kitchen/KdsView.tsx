@@ -40,7 +40,7 @@ interface TicketCardProps {
 
 const TicketCard: React.FC<TicketCardProps> = ({ ticket, onBump, onBumpItem, onComplete, position }) => {
   const sla = ticket.sla_target_seconds ?? 1200;
-  const { m, s, pct, isBreached, isWarning } = useElapsed(ticket.created_at, sla);
+  const { m, s, pct, isBreached, isWarning } = useElapsed(ticket.approved_at || ticket.created_at, sla);
 
   const readyCount  = ticket.items?.filter(i => i.status === 'ready').length ?? 0;
   const totalItems  = ticket.items?.length ?? 0;
@@ -79,7 +79,7 @@ const TicketCard: React.FC<TicketCardProps> = ({ ticket, onBump, onBumpItem, onC
           className={`h-full ${
             isBreached ? 'bg-[var(--color-danger)]' :
             isWarning  ? 'bg-[var(--color-warning)]' :
-                         'bg-[var(--color-primary)]'
+                         'bg-aura-action'
           }`}
         />
       </div>
@@ -94,7 +94,7 @@ const TicketCard: React.FC<TicketCardProps> = ({ ticket, onBump, onBumpItem, onC
                 #{ticket.order_number}
               </span>
               <span className={typeColors[ticket.order_type] ?? 'badge-neutral'}>
-                {ticket.order_type?.replace('_', ' ')}
+                {ticket.source === 'guest_booking' && ticket.order_type === 'takeaway' ? 'Parcel' : ticket.order_type.replace('_', ' ')}
               </span>
               {isBreached && (
                 <span className="badge-danger flex items-center gap-1">
@@ -106,10 +106,12 @@ const TicketCard: React.FC<TicketCardProps> = ({ ticket, onBump, onBumpItem, onC
               )}
             </div>
             {ticket.table_number && (
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">Table {ticket.table_number}</p>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">Table {ticket.table_number}{ticket.guests ? ` · ${ticket.guests} ${ticket.guests === 1 ? 'guest' : 'guests'}` : ''}</p>
             )}
             {ticket.customer_name && (
-              <p className="text-xs text-[var(--text-muted)] truncate max-w-[140px]">{ticket.customer_name}</p>
+              <p className="text-xs text-[var(--text-muted)] break-words">
+                {ticket.source === 'guest_booking' && ticket.order_type === 'takeaway' ? 'Pickup: ' : ''}{ticket.customer_name}
+              </p>
             )}
           </div>
 
@@ -318,12 +320,12 @@ export const KdsView: React.FC = () => {
         {/* Row 1 */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[var(--color-primary)] flex items-center justify-center flex-shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-aura-action flex items-center justify-center flex-shrink-0">
               <ChefHat className="w-5 h-5 text-white" />
             </div>
             <div>
               <h1 className="text-base font-semibold text-[var(--text-primary)] leading-none">
-                Kitchen Display System
+                Kitchen orders
               </h1>
               <p className="text-xs text-[var(--text-muted)] mt-0.5 flex items-center gap-1.5">
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-success)] animate-pulse" />
@@ -347,7 +349,7 @@ export const KdsView: React.FC = () => {
             {breachCount > 0 && (
               <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold bg-[var(--color-danger-light)] text-[var(--color-danger)] border-[var(--color-danger-border)] animate-pulse">
                 <Bell className="w-3.5 h-3.5" />
-                {breachCount} SLA {breachCount === 1 ? 'Breach' : 'Breaches'}
+                {breachCount} late {breachCount === 1 ? 'order' : 'orders'}
               </span>
             )}
 
@@ -357,7 +359,7 @@ export const KdsView: React.FC = () => {
               title={soundOn ? 'Mute alerts' : 'Enable sound alerts'}
               className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all ${
                 soundOn
-                  ? 'bg-[var(--color-primary)] border-transparent text-white'
+                  ? 'bg-aura-action border-transparent text-white'
                   : 'border-[var(--border-medium)] text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)]'
               }`}
             >
@@ -404,7 +406,7 @@ export const KdsView: React.FC = () => {
                 onClick={() => setStation(st.id)}
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium flex-shrink-0 transition-all ${
                   active
-                    ? 'bg-[var(--color-primary)] text-white border-transparent'
+                    ? 'bg-aura-action text-white border-transparent'
                     : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-medium)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -470,7 +472,7 @@ export const KdsView: React.FC = () => {
             <div className="w-16 h-16 rounded-2xl bg-[var(--color-success-light)] flex items-center justify-center mb-4">
               <ChefHat className="w-8 h-8 text-[var(--color-success)]" />
             </div>
-            <h3 className="text-base font-semibold text-[var(--text-primary)]">Kitchen Display Clear</h3>
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">No orders to prepare</h3>
             <p className="text-sm text-[var(--text-muted)] mt-1 max-w-xs">
               All tickets fulfilled.
               {analytics?.completed_today ? ` ${analytics.completed_today} orders completed today.` : ''}

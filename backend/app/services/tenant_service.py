@@ -53,7 +53,11 @@ class TenantService:
 
     async def list_branches(self) -> List[Dict[str, Any]]:
         tenant_id = TenantContext.get_tenant_id()
-        cursor = self.branches_col.find({"tenant_id": tenant_id, "is_deleted": {"$ne": True}})
+        user = TenantContext.get_current_user() or {}
+        query = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}, "is_active": {"$ne": False}}
+        if user.get("role") != "organization_owner":
+            query["id"] = {"$in": [user.get("home_branch_id"), *(user.get("assigned_branch_ids") or [])]}
+        cursor = self.branches_col.find(query)
         return await cursor.to_list(100)
 
     async def create_branch(self, req: BranchCreate) -> Dict[str, Any]:

@@ -4,6 +4,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import connect_to_mongo, close_mongo_connection
+from app.core.dependencies import authenticate_access_token, verify_branch_access
+from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.redis import connect_to_redis, close_redis_connection
 from app.middleware.tenant_middleware import TenantMiddleware
 from app.middleware.audit_middleware import AuditMiddleware
@@ -25,11 +27,12 @@ async def lifespan(app: FastAPI):
     await connect_to_redis()
     
     # Auto-seed default enterprise datasets on startup for seamless first run
-    try:
-        await SeedService.seed_enterprise_data()
-    except Exception as e:
-        logger.warning(f"Auto-seeding skipped or failed: {e}")
-        
+    if settings.demo_accounts_enabled:
+        try:
+            await SeedService.seed_enterprise_data()
+        except Exception:
+            logger.exception("Demo data seeding failed")
+
     yield
     
     logger.info("Shutting down AURA Restaurant OS Application Engine...")
@@ -64,16 +67,35 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 # Real-Time WebSocket endpoint
 @app.websocket("/ws/{channel}")
 async def websocket_endpoint(websocket: WebSocket, channel: str):
-    await ws_manager.connect(websocket, channel)
+    protocols = websocket.scope.get("subprotocols", [])
+    token = next((value.removeprefix("bearer.") for value in protocols if value.startswith("bearer.")), "")
+    try:
+        if "aura.session" not in protocols or not token:
+            raise UnauthorizedException()
+        user = await authenticate_access_token(token)
+        tenant_id = user["tenant_id"]
+        scope, _, remainder = channel.partition(":")
+        location_id, _, topic = remainder.partition(":")
+        if not tenant_id or user["role"] == "super_admin":
+            raise ForbiddenException()
+        if scope == "branch" and topic in {"pos", "kds", "tables", "inventory", "alerts"}:
+            await verify_branch_access(user, location_id)
+        elif not (scope == "tenant" and location_id == tenant_id and topic == "inventory"):
+            raise ForbiddenException()
+    except (UnauthorizedException, ForbiddenException):
+        await websocket.close(code=1008)
+        return
+
+    await ws_manager.connect(websocket, tenant_id, channel)
     try:
         while True:
             data = await websocket.receive_text()
-            # Echo or client ping
-            await websocket.send_text(f'{{"event": "PONG", "data": "{data}"}}')
+            await websocket.send_json({"event": "PONG", "data": data})
     except WebSocketDisconnect:
-        ws_manager.disconnect(websocket)
+        pass
     except Exception as e:
         logger.warning(f"WebSocket exception: {e}")
+    finally:
         ws_manager.disconnect(websocket)
 
 # Health & Observability Endpoints

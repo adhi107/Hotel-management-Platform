@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
+import { billTax, billTotal } from '../../utils/billing';
 import { 
   Search, 
   Trash2, 
@@ -24,9 +26,9 @@ import api from '../../services/api';
 import { useAuthStore } from '../../stores/authStore';
 import { usePosStore } from '../../stores/posStore';
 import { useToast } from '../../context/ToastContext';
-import { Product, Category, TableItem } from '../../types';
+import { Product, TableItem } from '../../types';
 
-import { DEFAULT_PRODUCTS, DEFAULT_CATEGORIES } from '../../utils/defaultCatalog';
+import { useOrderingMenu } from '../menu/useOrderingMenu';
 
 export const PosView: React.FC = () => {
   const { tenant } = useAuthStore();
@@ -49,8 +51,9 @@ export const PosView: React.FC = () => {
     restoreHeldOrder
   } = usePosStore();
 
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const { catalog, menuError, refreshMenu } = useOrderingMenu();
+  const products = catalog?.products ?? [];
+  const categories = catalog?.categories ?? [];
   const [tables, setTables] = useState<TableItem[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -66,25 +69,23 @@ export const PosView: React.FC = () => {
   const [lastOrder, setLastOrder] = useState<any>(null);
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [pRes, cRes, tRes] = await Promise.all([
-          api.get('/menu/products'),
-          api.get('/menu/categories'),
-          api.get('/tables/')
-        ]);
-        const pList = pRes.data.data?.length > 0 ? pRes.data.data : DEFAULT_PRODUCTS;
-        const cList = cRes.data.data?.length > 0 ? cRes.data.data : DEFAULT_CATEGORIES;
-        setProducts(pList);
-        setCategories(cList);
-        setTables(tRes.data.data || []);
-      } catch (err) {
-        setProducts(DEFAULT_PRODUCTS);
-        setCategories(DEFAULT_CATEGORIES);
-      }
-    };
-    fetchData();
+    const controller = new AbortController();
+    api.get('/tables/floor-plan', { signal: controller.signal })
+      .then(response => setTables(response.data.data.tables ?? []))
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!catalog) return;
+    const available = new Set(catalog.products.map(product => product.id));
+    const unavailable = cart.filter(item => !available.has(item.product_id));
+    if (unavailable.length) {
+      unavailable.forEach(item => updateQuantity(item.product_id, 0));
+      setIsPaymentModalOpen(false);
+      toast.error('Unavailable items removed', 'Review the current order.');
+    }
+  }, [catalog, cart, updateQuantity, toast]);
 
   // Keyboard shortcuts (F1-F4)
   useEffect(() => {
@@ -110,14 +111,15 @@ export const PosView: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [cart, setOrderType]);
 
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   // Subtotals
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
   const taxPct = tenant?.config?.tax_percent ?? 5.0;
-  const taxAmount = Math.round(subtotal * (taxPct / 100) * 100) / 100;
-  const grandTotal = subtotal + taxAmount;
+  const taxAmount = billTax(subtotal, taxPct);
+  const charges = cart.length ? tenant?.bill_template?.charges ?? [] : [];
+  const grandTotal = billTotal(subtotal, taxAmount, charges);
 
   const handleOpenPayment = () => {
     setUpiTender(grandTotal);
@@ -157,7 +159,7 @@ export const PosView: React.FC = () => {
         payments: payments.length > 0 ? payments : [{ method: 'cash', amount: grandTotal }]
       };
 
-      const res = await api.post('/pos/orders', payload);
+      const res = await api.post('/pos/orders', { ...payload, expected_total: grandTotal });
       setLastOrder(res.data.data);
       clearCart();
       setIsPaymentModalOpen(false);
@@ -165,7 +167,13 @@ export const PosView: React.FC = () => {
       toast.success('Order Completed', `Bill #${res.data.data?.order_number || '101'} paid ${currency}${grandTotal.toFixed(2)}`);
     } catch (err: any) {
       console.error('Checkout failed:', err);
-      toast.error('Checkout Failed', err.response?.data?.error?.message || 'Order submission failed.');
+      const problem = err.response?.data?.detail ?? err.response?.data?.error;
+      if (problem?.code === 'ITEM_UNAVAILABLE') await refreshMenu();
+      if (problem?.code === 'BILL_TOTAL_CHANGED') {
+        await useAuthStore.getState().loadSession();
+        setIsPaymentModalOpen(false);
+      }
+      toast.error('Checkout Failed', problem?.message || 'Order submission failed.');
     } finally {
       setIsSubmitting(false);
     }
@@ -197,14 +205,17 @@ export const PosView: React.FC = () => {
         payments: []
       };
 
-      const res = await api.post('/pos/orders', payload);
+      const res = await api.post('/pos/orders', { ...payload, expected_total: grandTotal });
       setLastOrder(res.data.data);
       clearCart();
       setMobilePosView('catalog');
       toast.success('Sent to Kitchen', `Ticket #${res.data.data?.order_number || '101'} sent to KDS for ${selectedTableName ? `Table ${selectedTableName}` : orderType}.`);
     } catch (err: any) {
       console.error('KDS dispatch failed:', err);
-      toast.error('Error', err.response?.data?.error?.message || 'Failed to dispatch ticket to kitchen.');
+      const problem = err.response?.data?.detail ?? err.response?.data?.error;
+      if (problem?.code === 'ITEM_UNAVAILABLE') await refreshMenu();
+      if (problem?.code === 'BILL_TOTAL_CHANGED') await useAuthStore.getState().loadSession();
+      toast.error('Error', problem?.message || 'Failed to dispatch ticket to kitchen.');
     } finally {
       setIsSubmitting(false);
     }
@@ -218,6 +229,8 @@ export const PosView: React.FC = () => {
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 p-3 sm:p-4 md:p-6 max-w-7xl mx-auto font-sans relative pb-36 lg:pb-4 min-h-[calc(100vh-4.5rem)] lg:h-[calc(100vh-5rem)] overflow-y-auto lg:overflow-hidden">
+      {menuError && <p className="alert-danger" role="alert">Couldn’t refresh the menu. <button type="button" className="underline" onClick={() => void refreshMenu()}>Retry</button></p>}
+
       
       {/* Mobile Top Segmented Tab Switcher (Catalog vs Cart) */}
       <div className="flex lg:hidden items-center justify-between bg-zinc-100 dark:bg-zinc-800/80 p-1.5 rounded-2xl border border-zinc-200 dark:border-zinc-700 shrink-0">
@@ -230,7 +243,7 @@ export const PosView: React.FC = () => {
           }`}
         >
           <Utensils className="w-4 h-4" />
-          <span>Menu Catalog</span>
+          <span>Menu</span>
         </button>
 
         <button
@@ -242,7 +255,7 @@ export const PosView: React.FC = () => {
           }`}
         >
           <ShoppingBag className="w-4 h-4" />
-          <span>Ticket ({totalItemsCount})</span>
+          <span>Order ({totalItemsCount})</span>
           {totalItemsCount > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black tracking-tight">
               {currency}{grandTotal.toFixed(0)}
@@ -256,6 +269,11 @@ export const PosView: React.FC = () => {
         mobilePosView === 'cart' ? 'hidden lg:flex' : 'flex'
       }`}>
         
+        <header>
+          <h1 className="workspace-title">Table orders</h1>
+          <p className="text-xs text-aura-muted mt-1">Choose a table, add dishes, and send the order to the kitchen.</p>
+        </header>
+
         {/* Order Type & Table Selection Bar */}
         <div className="bg-white dark:bg-zinc-900 p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xs space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -472,7 +490,7 @@ export const PosView: React.FC = () => {
                 <span className="w-6 h-6 rounded-full bg-white/20 dark:bg-zinc-950/20 flex items-center justify-center text-xs font-black">
                   {totalItemsCount}
                 </span>
-                <span className="tracking-wide">View Current Ticket</span>
+                <span className="tracking-wide">View Current order</span>
               </div>
               <div className="flex items-center gap-1.5 font-mono text-sm">
                 <span className="font-black">{currency}{grandTotal.toFixed(2)}</span>
@@ -598,6 +616,11 @@ export const PosView: React.FC = () => {
               <span>Taxes ({taxPct}%)</span>
               <span className="font-mono">{currency}{taxAmount.toFixed(2)}</span>
             </div>
+            {charges.map((charge, index) => (
+              <div className="flex justify-between gap-2" key={index}>
+                <span>{charge.name}</span><span className="font-mono">{currency}{charge.amount.toFixed(2)}</span>
+              </div>
+            ))}
             <div className="flex justify-between text-base font-black text-zinc-950 dark:text-white pt-1.5 border-t border-zinc-200 dark:border-zinc-800">
               <span>Grand Total</span>
               <span className="font-mono text-xl">{currency}{grandTotal.toFixed(2)}</span>
@@ -612,7 +635,7 @@ export const PosView: React.FC = () => {
               className="h-11 px-3 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs font-bold text-zinc-900 dark:text-white hover:bg-zinc-100 dark:hover:bg-zinc-700 flex items-center justify-center gap-1.5 disabled:opacity-40 transition-all cursor-pointer"
             >
               <Utensils className="w-4 h-4" />
-              <span>Send KDS</span>
+              <span>Send to kitchen</span>
             </button>
 
             <button
@@ -621,7 +644,7 @@ export const PosView: React.FC = () => {
               className="h-11 px-3 rounded-xl bg-zinc-950 hover:bg-black dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-extrabold shadow-md flex items-center justify-center gap-1.5 disabled:opacity-40 transition-all active:scale-95 cursor-pointer"
             >
               <CreditCard className="w-4 h-4" />
-              <span>Pay (F4)</span>
+              <span>Take payment</span>
             </button>
           </div>
         </div>
@@ -673,7 +696,7 @@ export const PosView: React.FC = () => {
                   <CreditCard className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-zinc-900 dark:text-white">Settle Payment</h3>
+                  <h3 className="font-extrabold text-base text-zinc-900 dark:text-white">Take payment</h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">Bill Total: {currency}{grandTotal.toFixed(2)}</p>
                 </div>
               </div>
@@ -688,7 +711,7 @@ export const PosView: React.FC = () => {
             <div className="space-y-3 text-xs">
               <div>
                 <label className="font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between">
-                  <span>UPI / QR Payment</span>
+                  <span>UPI payment</span>
                   <button 
                     type="button" 
                     onClick={() => { setUpiTender(grandTotal); setCashTender(0); setCardTender(0); }}
@@ -710,7 +733,7 @@ export const PosView: React.FC = () => {
 
               <div>
                 <label className="font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between">
-                  <span>Cash Tendered</span>
+                  <span>Cash received</span>
                   <button 
                     type="button" 
                     onClick={() => { setCashTender(grandTotal); setUpiTender(0); setCardTender(0); }}
@@ -732,7 +755,7 @@ export const PosView: React.FC = () => {
 
               <div>
                 <label className="font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5 flex items-center justify-between">
-                  <span>Card / POS Swipe</span>
+                  <span>Card payment</span>
                   <button 
                     type="button" 
                     onClick={() => { setCardTender(grandTotal); setUpiTender(0); setCashTender(0); }}

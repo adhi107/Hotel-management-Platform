@@ -85,7 +85,7 @@ export const Pagination: React.FC<PaginationProps> = ({
       </div>
 
       {/* Navigation Buttons */}
-      <div className="flex items-center gap-1">
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
         {/* First Page */}
         <button
           onClick={() => onPageChange(1)}
@@ -107,7 +107,7 @@ export const Pagination: React.FC<PaginationProps> = ({
         </button>
 
         {/* Page numbers */}
-        <div className="flex items-center gap-1">
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
           {getPageNumbers().map((p, idx) => {
             if (p === '...') {
               return (

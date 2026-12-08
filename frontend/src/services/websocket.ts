@@ -1,3 +1,5 @@
+import { getApiAccessToken } from './api';
+
 type WebSocketListener = (payload: any) => void;
 
 class RealtimeWebSocketService {
@@ -40,9 +42,12 @@ class RealtimeWebSocketService {
       }
     }
 
+    const token = getApiAccessToken();
+    if (!token) return;
+
     try {
       const url = this.getWebSocketUrl(channel);
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(url, ['aura.session', `bearer.${token}`]);
 
       ws.onopen = () => {
         // Clear any reconnect timer
@@ -65,6 +70,7 @@ class RealtimeWebSocketService {
       };
 
       ws.onclose = () => {
+        if (this.sockets.get(channel) !== ws) return;
         this.sockets.delete(channel);
         // Attempt reconnection if listeners still exist
         if (this.listeners.has(channel) && this.listeners.get(channel)!.size > 0) {

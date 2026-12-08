@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
 import { 
   ShoppingBag, 
   Utensils, 
@@ -12,16 +13,17 @@ import {
   QrCode
 } from 'lucide-react';
 import api from '../../services/api';
-import { Product, Category } from '../../types';
+import { Product } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
 import { useToast } from '../../context/ToastContext';
-import { DEFAULT_PRODUCTS, DEFAULT_CATEGORIES } from '../../utils/defaultCatalog';
+import { useOrderingMenu } from '../menu/useOrderingMenu';
 
 export const CustomerOrderingView: React.FC = () => {
   const { tenant } = useAuthStore();
   const toast = useToast();
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const { catalog, menuError, refreshMenu } = useOrderingMenu();
+  const products = catalog?.products ?? [];
+  const categories = catalog?.categories ?? [];
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number }>>([]);
   const [tableNumber, setTableNumber] = useState('T-04');
@@ -29,23 +31,13 @@ export const CustomerOrderingView: React.FC = () => {
   const [waiterCalled, setWaiterCalled] = useState(false);
 
   useEffect(() => {
-    const fetchMenu = async () => {
-      try {
-        const [pRes, cRes] = await Promise.all([
-          api.get('/menu/products'),
-          api.get('/menu/categories')
-        ]);
-        const pList = pRes.data.data?.length > 0 ? pRes.data.data : DEFAULT_PRODUCTS;
-        const cList = cRes.data.data?.length > 0 ? cRes.data.data : DEFAULT_CATEGORIES;
-        setProducts(pList);
-        setCategories(cList);
-      } catch (err) {
-        setProducts(DEFAULT_PRODUCTS);
-        setCategories(DEFAULT_CATEGORIES);
-      }
-    };
-    fetchMenu();
-  }, []);
+    if (!catalog) return;
+    const available = new Set(catalog.products.map(product => product.id));
+    setCart(current => {
+      const orderable = current.filter(item => available.has(item.product.id));
+      return orderable.length === current.length ? current : orderable;
+    });
+  }, [catalog]);
 
   const addToCart = (product: Product) => {
     setCart(prev => {
@@ -75,7 +67,7 @@ export const CustomerOrderingView: React.FC = () => {
   };
 
   const total = cart.reduce((sum, item) => sum + item.product.base_price * item.quantity, 0);
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   const handlePlaceOrder = async () => {
     if (cart.length === 0) return;
@@ -102,7 +94,9 @@ export const CustomerOrderingView: React.FC = () => {
       setCart([]);
       toast.success('Order Sent to Kitchen', 'Your order is being freshly prepared!');
     } catch (err: any) {
-      toast.error('Order Failed', err.response?.data?.error?.message || 'Failed to place QR order');
+      const problem = err.response?.data?.detail ?? err.response?.data?.error;
+      if (problem?.code === 'ITEM_UNAVAILABLE') await refreshMenu();
+      toast.error('Order Failed', problem?.message || 'Failed to place QR order');
     }
   };
 
@@ -114,16 +108,22 @@ export const CustomerOrderingView: React.FC = () => {
 
   return (
     <div className="max-w-2xl mx-auto p-4 space-y-5 pb-32 font-sans">
+      {menuError && <p className="alert-danger" role="alert">Couldn’t refresh the menu. <button type="button" className="underline" onClick={() => void refreshMenu()}>Retry</button></p>}
+
+      <header>
+        <h1 className="workspace-title">Guest ordering</h1>
+        <p className="text-xs text-aura-muted mt-1">Open the table menu and add dishes for a guest.</p>
+      </header>
       {/* Branded Restaurant Cover */}
       <div className="bg-white dark:bg-zinc-900 rounded-3xl p-6 border border-zinc-200 dark:border-zinc-800 text-center space-y-2 relative overflow-hidden shadow-sm">
         <div className="w-14 h-14 rounded-2xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 mx-auto flex items-center justify-center font-black text-xl shadow-md">
           {tenant?.name?.charAt(0) || 'N'}
         </div>
-        <h2 className="text-xl font-extrabold text-zinc-900 dark:text-white">
-          {tenant?.name || 'NOVAFOOD RESTAURANT'}
+        <h2 className="workspace-title text-zinc-900 dark:text-white">
+          {tenant?.name || 'Hotel Management'}
         </h2>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          {tenant?.config?.tagline || 'Curated Hospitality & Fresh Flavors'}
+          {tenant?.config?.tagline || 'Choose dishes to order at your table.'}
         </p>
         
         {/* Table & Call Waiter Action */}
@@ -140,7 +140,7 @@ export const CustomerOrderingView: React.FC = () => {
             }`}
           >
             <Bell className="w-3.5 h-3.5" />
-            <span>{waiterCalled ? 'Staff Notified!' : 'Call Waiter'}</span>
+            <span>{waiterCalled ? 'Staff notified' : 'Call Waiter'}</span>
           </button>
         </div>
       </div>

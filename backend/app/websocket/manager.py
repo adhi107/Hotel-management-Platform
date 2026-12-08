@@ -1,49 +1,45 @@
-from typing import Dict, List, Set, Any
+from typing import Dict, Set, Any
 from fastapi import WebSocket
 import logging
 import json
+from app.core.tenant_context import TenantContext
 
 logger = logging.getLogger("aura.websocket")
 
 class ConnectionManager:
     def __init__(self):
         # Map of channel/room name -> Set of active WebSocket connections
-        self.active_rooms: Dict[str, Set[WebSocket]] = {}
+        self.active_rooms: Dict[tuple[str, str], Set[WebSocket]] = {}
         # Map of WebSocket -> Set of room names it subscribed to
-        self.socket_rooms: Dict[WebSocket, Set[str]] = {}
+        self.socket_rooms: Dict[WebSocket, tuple[str, str]] = {}
 
-    async def connect(self, websocket: WebSocket, channel: str):
-        await websocket.accept()
-        if channel not in self.active_rooms:
-            self.active_rooms[channel] = set()
-        self.active_rooms[channel].add(websocket)
-        
-        if websocket not in self.socket_rooms:
-            self.socket_rooms[websocket] = set()
-        self.socket_rooms[websocket].add(channel)
-        logger.info(f"WebSocket connected to channel: {channel} (Total sockets in room: {len(self.active_rooms[channel])})")
+    async def connect(self, websocket: WebSocket, tenant_id: str, channel: str):
+        await websocket.accept(subprotocol="aura.session")
+        room_key = (tenant_id, channel)
+        self.active_rooms.setdefault(room_key, set()).add(websocket)
+        self.socket_rooms[websocket] = room_key
 
     def disconnect(self, websocket: WebSocket):
-        if websocket in self.socket_rooms:
-            for channel in self.socket_rooms[websocket]:
-                if channel in self.active_rooms:
-                    self.active_rooms[channel].discard(websocket)
-                    if not self.active_rooms[channel]:
-                        del self.active_rooms[channel]
-            del self.socket_rooms[websocket]
-        logger.info("WebSocket disconnected and cleaned up.")
+        room_key = self.socket_rooms.pop(websocket, None)
+        if room_key is not None:
+            room = self.active_rooms[room_key]
+            room.discard(websocket)
+            if not room:
+                del self.active_rooms[room_key]
 
     async def broadcast_to_channel(self, channel: str, message: Dict[str, Any]):
-        if channel in self.active_rooms:
-            payload = json.dumps(message)
-            stale_sockets = []
-            for connection in self.active_rooms[channel]:
-                try:
-                    await connection.send_text(payload)
-                except Exception as e:
-                    logger.warning(f"Error sending message to socket: {e}")
-                    stale_sockets.append(connection)
-            for stale in stale_sockets:
-                self.disconnect(stale)
+        tenant_id = TenantContext.get_tenant_id()
+        if not tenant_id:
+            return
+        connections = list(self.active_rooms.get((tenant_id, channel), ()))
+        if not connections:
+            return
+        payload = json.dumps(message, default=str)
+        for connection in connections:
+            try:
+                await connection.send_text(payload)
+            except Exception as e:
+                logger.warning(f"Error sending message to socket: {e}")
+                self.disconnect(connection)
 
 ws_manager = ConnectionManager()

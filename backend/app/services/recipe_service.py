@@ -29,6 +29,10 @@ class RecipeService:
         total_food_cost = 0.0
         calculated_ingredients = []
         for ing_item in req.ingredients:
+            if ing_item.ingredient_id and not await self.ingredients_col.find_one({
+                "id": ing_item.ingredient_id, "tenant_id": tenant_id, "is_deleted": {"$ne": True},
+            }):
+                raise NotFoundException("Ingredient", ing_item.ingredient_id)
             cost = round(ing_item.quantity * ing_item.unit_cost, 2)
             total_food_cost += cost
             calculated_ingredients.append({
@@ -60,10 +64,10 @@ class RecipeService:
                 "version": existing.get("version", 1) + 1,
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }
-            await self.recipes_col.update_one({"id": existing["id"]}, {"$set": update_data})
+            await self.recipes_col.update_one({"id": existing["id"], "tenant_id": tenant_id}, {"$set": update_data})
             # Also update product cost_price
-            await self.products_col.update_one({"id": req.product_id}, {"$set": {"cost_price": total_food_cost}})
-            return await self.recipes_col.find_one({"id": existing["id"]})
+            await self.products_col.update_one({"id": req.product_id, "tenant_id": tenant_id}, {"$set": {"cost_price": total_food_cost}})
+            return await self.recipes_col.find_one({"id": existing["id"], "tenant_id": tenant_id})
         else:
             recipe_id = str(uuid.uuid4())
             doc = {
@@ -88,7 +92,7 @@ class RecipeService:
             }
             await self.recipes_col.insert_one(doc)
             await self.products_col.update_one(
-                {"id": req.product_id},
+                {"id": req.product_id, "tenant_id": tenant_id},
                 {"$set": {"cost_price": total_food_cost, "recipe_id": recipe_id}}
             )
             return doc

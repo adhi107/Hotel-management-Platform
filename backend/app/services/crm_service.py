@@ -82,7 +82,7 @@ class CrmService:
             balance = round(total_credit - total_paid, 2)
             
             await self.khata_col.update_one(
-                {"id": khata["id"]},
+                {"id": khata["id"], "tenant_id": tenant_id},
                 {
                     "$set": {
                         "total_credit": total_credit,
@@ -94,7 +94,7 @@ class CrmService:
                     }
                 }
             )
-            return await self.khata_col.find_one({"id": khata["id"]})
+            return await self.khata_col.find_one({"id": khata["id"], "tenant_id": tenant_id})
         else:
             khata_id = str(uuid.uuid4())
             total_credit = req.amount if req.entry_type == "credit" else 0.0

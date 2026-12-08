@@ -1,5 +1,6 @@
 from typing import TypeVar, Generic, Type, Optional, List, Dict, Any, Tuple
 from app.core.database import get_collection
+from app.core.exceptions import TenantIsolationException
 from app.core.tenant_context import TenantContext
 from app.models.base import BaseDocument, TenantDocument
 from datetime import datetime, timezone
@@ -80,20 +81,21 @@ class BaseRepository(Generic[T]):
             update_data["updated_by"] = user["id"]
             
         await self.collection.update_one(
-            {"id": id},
+            self._build_filter({"id": id}),
             {"$set": update_data}
         )
         return await self.find_by_id(id)
 
     async def delete(self, id: str, soft: bool = True) -> bool:
+        query = self._build_filter({"id": id}, include_deleted=not soft)
         if soft:
             res = await self.collection.update_one(
-                {"id": id},
+                query,
                 {"$set": {"is_deleted": True, "updated_at": datetime.now(timezone.utc).isoformat()}}
             )
             return res.modified_count > 0
         else:
-            res = await self.collection.delete_one({"id": id})
+            res = await self.collection.delete_one(query)
             return res.deleted_count > 0
 
 class TenantRepository(BaseRepository[T]):
@@ -107,12 +109,15 @@ class TenantRepository(BaseRepository[T]):
         query = super()._build_filter(filter_dict, include_deleted)
         
         tenant_id = TenantContext.get_tenant_id()
-        if tenant_id and "tenant_id" not in query:
-            query["tenant_id"] = tenant_id
+        if not tenant_id or query.get("tenant_id", tenant_id) != tenant_id:
+            raise TenantIsolationException()
+        query["tenant_id"] = tenant_id
             
         if enforce_branch:
             branch_id = TenantContext.get_branch_id()
-            if branch_id and "branch_id" not in query:
+            if branch_id and query.get("branch_id", branch_id) != branch_id:
+                raise TenantIsolationException()
+            if branch_id:
                 query["branch_id"] = branch_id
                 
         return query
@@ -124,8 +129,9 @@ class TenantRepository(BaseRepository[T]):
         user = TenantContext.get_current_user()
 
         if isinstance(item, TenantDocument):
-            if not item.tenant_id and tenant_id:
-                item.tenant_id = tenant_id
+            if not tenant_id or (item.tenant_id and item.tenant_id != tenant_id):
+                raise TenantIsolationException()
+            item.tenant_id = tenant_id
             if not item.organization_id and org_id:
                 item.organization_id = org_id
             if not item.branch_id and branch_id:
@@ -134,3 +140,8 @@ class TenantRepository(BaseRepository[T]):
                 item.created_by = user["id"]
 
         return await super().create(item)
+
+    async def update(self, id: str, update_data: Dict[str, Any]) -> Optional[T]:
+        if "tenant_id" in update_data and update_data["tenant_id"] != TenantContext.get_tenant_id():
+            raise TenantIsolationException()
+        return await super().update(id, update_data)

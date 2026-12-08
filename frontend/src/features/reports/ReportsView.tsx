@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
 import {
   BarChart3, TrendingUp, TrendingDown, Sparkles, Printer, Download,
-  Search, Filter, Calendar, ArrowUpRight, Flame, Snowflake, DollarSign,
+  Search, Filter, Calendar, ArrowUpRight, Flame, Snowflake, IndianRupee, Receipt,
   ShoppingBag, Clock, Percent, AlertTriangle, CheckCircle2, ChevronRight,
   Utensils, HelpCircle, Layers, Award, Tag, RefreshCw, Eye, Lightbulb,
   FileSpreadsheet, ArrowDownRight, Coffee, ShieldAlert
@@ -25,7 +26,8 @@ type ChartViewType = 'day_wise' | 'week_wise' | 'month_wise' | 'peak_hours';
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
   const { tenant } = useAuthStore();
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
+  const money = (value?: number) => value == null ? '—' : currency + value.toLocaleString('en-IN');
 
   // State
   const [timeframe, setTimeframe] = useState<TimeframeType>('this_week');
@@ -39,6 +41,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
   const [performanceFilter, setPerformanceFilter] = useState<'all' | 'most_ordered' | 'least_ordered' | 'high_margin' | 'low_margin'>('all');
   const [sortBy, setSortBy] = useState<'qty_desc' | 'qty_asc' | 'revenue_desc' | 'margin_desc' | 'price_desc'>('qty_desc');
   const [currentPage, setCurrentPage] = useState(1);
+  const [showCosts, setShowCosts] = useState(false);
   const pageSize = 10;
 
   // Fetch sales analytics
@@ -71,16 +74,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
     gross_profit: 0,
     net_profit: 0,
     profit_margin_pct: 0,
-    growth_vs_previous_pct: 12.5,
+    growth_vs_previous_pct: 0,
   };
 
-  const mostOrdered = data?.most_ordered_items || [];
-  const leastOrdered = data?.least_ordered_items || [];
+  const mostOrdered: Array<{ name: string; quantity_sold: number }> = data?.most_ordered_items || [];
+  const leastOrdered: Array<{ name: string; quantity_sold: number }> = data?.least_ordered_items || [];
   const allItems: any[] = data?.all_items || [];
   const dayWiseSales: any[] = data?.day_wise_sales || [];
   const weekWiseSales: any[] = data?.week_wise_sales || [];
   const monthWiseSales: any[] = data?.month_wise_sales || [];
-  const growthInsights: any[] = data?.growth_insights || [];
 
   // Get list of unique categories
   const categories = useMemo(() => {
@@ -182,21 +184,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto font-sans">
+    <div className="p-4 md:p-6 space-y-4 max-w-7xl mx-auto font-sans">
       
       {/* ── Top Header & Controls ────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[var(--border-default)]">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center font-bold shadow-sm">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center font-bold shadow-sm">
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-black text-[var(--text-primary)] tracking-tight flex items-center gap-2">
-                <span>Sales & Business Growth Intelligence</span>
+                <span>Sales reports</span>
               </h1>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Real-time sales performance, top & least ordered dishes, day/week/month trends, and profit growth insights.
+                Track sales, popular dishes, and profit over time.
               </p>
             </div>
           </div>
@@ -205,7 +207,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
         {/* Timeframe & Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Timeframe Selector */}
-          <div className="flex items-center bg-[var(--bg-card)] p-1 rounded-xl border border-[var(--border-default)] shadow-sm">
+          <div className="grid w-full grid-cols-3 sm:flex sm:w-auto items-center bg-[var(--bg-card)] p-1 rounded-xl border border-[var(--border-default)] shadow-sm">
             {[
               { id: 'today', label: 'Today' },
               { id: 'yesterday', label: 'Yesterday' },
@@ -217,9 +219,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
               <button
                 key={t.id}
                 onClick={() => setTimeframe(t.id as TimeframeType)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`min-h-9 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   timeframe === t.id
-                    ? 'bg-[var(--color-primary)] text-white shadow-sm'
+                    ? 'bg-aura-action text-white shadow-sm'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-app)]'
                 }`}
               >
@@ -229,37 +231,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
           </div>
 
           {/* Export Dropdown */}
-          <div className="relative group">
-            <button
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] text-xs font-bold text-[var(--text-primary)] hover:border-[var(--color-primary)] shadow-sm transition-all cursor-pointer"
+          <details className="relative">
+            <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] text-xs font-bold text-[var(--text-primary)] hover:border-[var(--color-primary)] shadow-sm transition-all cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[var(--color-primary)]" />
               <span>Export CSV</span>
-            </button>
-            <div className="absolute right-0 top-full mt-1 w-48 bg-[var(--bg-card)] rounded-xl border border-[var(--border-default)] shadow-xl p-1 z-30 hidden group-hover:block animate-scale-in">
+            </summary>
+            <div className="absolute left-0 lg:left-auto lg:right-0 top-full mt-1 w-48 bg-[var(--bg-card)] rounded-xl border border-[var(--border-default)] shadow-xl p-1 z-30 animate-scale-in">
               <button
-                onClick={() => handleExportCSV('items')}
+                onClick={(event) => {
+                  handleExportCSV('items');
+                  event.currentTarget.closest('details')?.removeAttribute('open');
+                }}
                 className="w-full text-left px-3 py-2 text-xs font-semibold rounded-lg hover:bg-[var(--bg-app)] text-[var(--text-primary)] flex items-center justify-between"
               >
-                <span>Dish-wise Sales</span>
+                <span>Sales by dish</span>
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               </button>
               <button
-                onClick={() => handleExportCSV('days')}
+                onClick={(event) => {
+                  handleExportCSV('days');
+                  event.currentTarget.closest('details')?.removeAttribute('open');
+                }}
                 className="w-full text-left px-3 py-2 text-xs font-semibold rounded-lg hover:bg-[var(--bg-app)] text-[var(--text-primary)] flex items-center justify-between"
               >
-                <span>Daily Sales Trend</span>
+                <span>Sales by day</span>
                 <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               </button>
               <button
-                onClick={() => handleExportCSV('summary')}
+                onClick={(event) => {
+                  handleExportCSV('summary');
+                  event.currentTarget.closest('details')?.removeAttribute('open');
+                }}
                 className="w-full text-left px-3 py-2 text-xs font-semibold rounded-lg hover:bg-[var(--bg-app)] text-[var(--text-primary)] flex items-center justify-between"
               >
-                <span>Full Summary KPIs</span>
+                <span>Summary totals</span>
                 <Award className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               </button>
             </div>
-          </div>
+          </details>
 
           {/* Print Button */}
           <button
@@ -272,282 +282,62 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* ── Top Row: Key Sales KPI Cards ─────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Sales Revenue */}
-        <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[var(--text-muted)]">Total Sales Revenue</span>
-            <div className="w-8 h-8 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center font-bold">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-[var(--text-primary)] tracking-tight">
-              {currency}{summary.total_sales?.toLocaleString('en-IN')}
-            </span>
-            <span className="text-[11px] font-bold text-[var(--color-success)] flex items-center gap-0.5">
-              <TrendingUp className="w-3 h-3" /> +{summary.growth_vs_previous_pct}%
-            </span>
-          </div>
-          <div className="flex items-center justify-between pt-1 border-t border-[var(--border-default)] text-[11px] text-[var(--text-secondary)] font-medium">
-            <span>Gross Profit:</span>
-            <span className="font-bold text-[var(--color-success)]">{currency}{summary.gross_profit?.toLocaleString('en-IN')} ({summary.profit_margin_pct}%)</span>
-          </div>
-        </div>
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3" aria-label="Sales totals">
+        {[
+          { label: 'Sales', value: money(summary.total_sales), Icon: IndianRupee, detail: `Gross profit ${money(summary.gross_profit)}` },
+          { label: 'Orders', value: summary.total_orders ?? 0, Icon: ShoppingBag, detail: `${summary.completed_orders ?? 0} complete · ${summary.cancelled_orders ?? 0} cancelled` },
+          { label: 'Average bill', value: money(summary.average_order_value), Icon: Receipt },
+          { label: 'Items sold', value: summary.total_items_sold ?? 0, Icon: Utensils },
+        ].map(({ label, value, Icon, detail }) => (
+          <article key={label} className="glass-card rounded-xl p-3 min-w-0">
+            <h2 className="flex items-center gap-1.5 text-xs text-aura-muted">
+              <Icon size={15} className="shrink-0 text-aura-accent" aria-hidden="true" />{label}
+            </h2>
+            <p className="text-lg sm:text-xl font-bold tabular-nums break-words mt-1">{value}</p>
+            {detail && <p className="text-[11px] text-aura-muted mt-0.5">{detail}</p>}
+          </article>
+        ))}
+      </section>
 
-        {/* Total Orders */}
-        <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[var(--text-muted)]">Total Orders</span>
-            <div className="w-8 h-8 rounded-xl bg-[var(--color-success-light)] text-[var(--color-success)] flex items-center justify-center font-bold">
-              <ShoppingBag className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-[var(--text-primary)] tracking-tight">
-              {summary.total_orders?.toLocaleString('en-IN')}
-            </span>
-            <span className="text-[11px] font-bold text-[var(--text-muted)]">orders placed</span>
-          </div>
-          <div className="flex items-center justify-between pt-1 border-t border-[var(--border-default)] text-[11px] text-[var(--text-secondary)] font-medium">
-            <span>Completed / Cancelled:</span>
-            <span>
-              <strong className="text-[var(--color-success)]">{summary.completed_orders}</strong> / <strong className="text-[var(--color-danger)]">{summary.cancelled_orders}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* Average Order Value (AOV) */}
-        <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[var(--text-muted)]">Average Order Value (AOV)</span>
-            <div className="w-8 h-8 rounded-xl bg-[var(--color-warning-light)] text-[var(--color-warning)] flex items-center justify-center font-bold">
-              <Sparkles className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-[var(--text-primary)] tracking-tight">
-              {currency}{summary.average_order_value?.toLocaleString('en-IN')}
-            </span>
-            <span className="text-[11px] font-bold text-[var(--text-muted)]">per table/bill</span>
-          </div>
-          <div className="flex items-center justify-between pt-1 border-t border-[var(--border-default)] text-[11px] text-[var(--text-secondary)] font-medium">
-            <span>Tip:</span>
-            <span className="font-semibold text-[var(--color-primary)]">Suggest drinks to increase bill</span>
-          </div>
-        </div>
-
-        {/* Total Servings Sold */}
-        <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[var(--text-muted)]">Total Dishes & Drinks Sold</span>
-            <div className="w-8 h-8 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center font-bold">
-              <Utensils className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-[var(--text-primary)] tracking-tight">
-              {summary.total_items_sold?.toLocaleString('en-IN')}
-            </span>
-            <span className="text-[11px] font-bold text-[var(--text-muted)]">servings served</span>
-          </div>
-          <div className="flex items-center justify-between pt-1 border-t border-[var(--border-default)] text-[11px] text-[var(--text-secondary)] font-medium">
-            <span>Catalog Items Tracked:</span>
-            <span className="font-bold text-[var(--text-primary)]">{allItems.length} menu dishes</span>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        {[
+          { title: 'Most sold', items: mostOrdered, tab: 'menu', action: 'View menu', Icon: Flame },
+          { title: 'Least sold', items: leastOrdered, tab: 'recipes', action: 'View costs', Icon: Snowflake },
+        ].map(({ title, items, tab, action, Icon }) => (
+          <section key={title} aria-label={title} className="glass-card rounded-xl p-3 sm:p-4">
+            <header className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-aura-border">
+              <h2 className="flex items-center gap-2 text-sm font-bold">
+                <Icon size={17} className="text-aura-accent shrink-0" aria-hidden="true" /> {title}
+              </h2>
+              {onNavigate && (
+                <button type="button" className="btn-ghost text-aura-blue" onClick={() => onNavigate(tab as ActiveTab)}>
+                  {action} <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              )}
+            </header>
+            {items.length ? (
+              <ul className="divide-y divide-aura-border">
+                {items.slice(0, 5).map((item, index) => (
+                  <li key={item.name + ':' + index} className="flex items-start justify-between gap-3 py-2 text-xs">
+                    <span className="min-w-0 break-words font-semibold">{item.name}</span>
+                    <strong className="tabular-nums shrink-0">{item.quantity_sold} sold</strong>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="pt-3 text-xs text-aura-muted">No dishes for this period.</p>}
+          </section>
+        ))}
       </div>
 
-      {/* ── Smart Business Growth Coach (Actionable Insights) ─────────────── */}
-      <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center">
-              <Lightbulb className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-black text-[var(--text-primary)]">
-                Smart Business Growth & Action Coach
-              </h3>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Key data-driven opportunities to increase sales revenue and eliminate wasted food cost.
-              </p>
-            </div>
-          </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-[var(--bg-app)] border border-[var(--border-default)] text-[var(--text-secondary)]">
-            Live AI Recommendations
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-          {growthInsights.map((insight: any, idx: number) => (
-            <div
-              key={idx}
-              className="p-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-app)] space-y-2 hover:border-[var(--color-primary)] transition-all"
-            >
-              <h4 className="text-xs font-black text-[var(--text-primary)] flex items-center gap-1.5 line-clamp-1">
-                {insight.title}
-              </h4>
-              <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed line-clamp-2">
-                {insight.description}
-              </p>
-              <div className="pt-1 border-t border-[var(--border-default)] flex items-center gap-1 text-[11px] font-bold" style={{ color: insight.color || 'var(--color-primary)' }}>
-                <span>Action:</span>
-                <span className="truncate">{insight.action}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* ── Dual Spotlight: Most Ordered Dishes vs Least Ordered Dishes ────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* 🔥 Most Ordered Dishes (Top Sellers) */}
-        <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[var(--border-default)]">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[var(--color-success-light)] text-[var(--color-success)] flex items-center justify-center">
-                <Flame className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-1.5">
-                  <span>Most Ordered Dishes</span>
-                  <span className="badge-success text-[10px]">Top Sellers</span>
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)]">Dishes driving the highest customer volume & sales.</p>
-              </div>
-            </div>
-            <button
-              onClick={() => onNavigate && onNavigate('menu')}
-              className="text-xs font-bold text-[var(--color-primary)] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Manage Menu</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {mostOrdered.slice(0, 5).map((item: any, idx: number) => (
-              <div
-                key={idx}
-                className="p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-app)] hover:border-[var(--color-success)] transition-all flex items-center justify-between gap-3 group"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${
-                    idx === 0
-                      ? 'bg-amber-500 text-white shadow-sm'
-                      : idx === 1
-                      ? 'bg-slate-300 dark:bg-slate-600 text-slate-900 dark:text-white'
-                      : idx === 2
-                      ? 'bg-amber-700/80 text-white'
-                      : 'bg-[var(--border-default)] text-[var(--text-secondary)]'
-                  }`}>
-                    #{item.rank || idx + 1}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[var(--text-primary)] truncate group-hover:text-[var(--color-primary)] transition-colors">
-                      {item.name}
-                    </p>
-                    <div className="flex items-center gap-2 text-[10px] text-[var(--text-muted)] mt-0.5">
-                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-default)] font-medium">
-                        {item.category}
-                      </span>
-                      <span>Price: {currency}{item.unit_price}</span>
-                      <span className="text-[var(--color-success)] font-semibold">{item.margin_percent}% Profit</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <span className="text-sm font-black text-[var(--text-primary)] block">
-                    {item.quantity_sold} <span className="text-[10px] font-semibold text-[var(--text-muted)]">sold</span>
-                  </span>
-                  <span className="text-[11px] font-bold text-[var(--color-success)]">
-                    {currency}{item.total_revenue?.toLocaleString('en-IN')}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-[var(--color-success-light)] border border-[var(--color-success-border)] flex items-center justify-between text-xs">
-            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-              💡 <strong>Growth Tip:</strong> Ensure kitchen prep stays stocked for these top 5 dishes to prevent out-of-stock delays.
-            </span>
-          </div>
-        </div>
-
-        {/* ❄️ Least Ordered Dishes (Slow Movers) */}
-        <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[var(--border-default)]">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[var(--color-danger-light)] text-[var(--color-danger)] flex items-center justify-center">
-                <Snowflake className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-1.5">
-                  <span>Least Ordered Dishes</span>
-                  <span className="badge-danger text-[10px]">Action Needed</span>
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)]">Dishes with zero or lowest demand. Fix or replace to save inventory cost.</p>
-              </div>
-            </div>
-            <button
-              onClick={() => onNavigate && onNavigate('recipes')}
-              className="text-xs font-bold text-[var(--color-danger)] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>Check Cost</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {leastOrdered.slice(0, 5).map((item: any, idx: number) => (
-              <div
-                key={idx}
-                className="p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-app)] hover:border-[var(--color-danger)] transition-all flex items-center justify-between gap-3 group"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-7 h-7 rounded-lg bg-[var(--color-danger-light)] text-[var(--color-danger)] font-black text-xs flex items-center justify-center shrink-0">
-                    #{item.rank || idx + 1}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-                        {item.name}
-                      </p>
-                      <span className="badge-danger text-[9px] py-0 px-1.5">
-                        {item.status_badge || 'Slow'}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-[var(--color-danger)] font-medium mt-0.5 truncate">
-                      👉 {item.growth_advice || 'Bundle into a combo or replace with popular alternative'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <span className="text-xs font-black text-[var(--text-muted)] block">
-                    {item.quantity_sold} sold
-                  </span>
-                  <span className="text-[10px] font-semibold text-[var(--text-secondary)]">
-                    Price: {currency}{item.unit_price}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-[var(--color-danger-light)] border border-[var(--color-danger-border)] flex items-center justify-between text-xs">
-            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-              💡 <strong>Action Tip:</strong> Review raw ingredient expiry for slow-moving items and bundle them into meal deals.
-            </span>
-          </div>
-        </div>
-
-      </div>
+      {(mostOrdered[0] || leastOrdered[0]) && (
+        <details className="glass-card rounded-xl px-4 py-3 text-xs">
+          <summary className="cursor-pointer font-semibold">Sales tips</summary>
+          <ul className="mt-2 space-y-1 text-aura-secondary">
+            {mostOrdered[0] && <li>Keep {mostOrdered[0].name} in stock.</li>}
+            {leastOrdered[0] && <li>Review costs for {leastOrdered[0].name}.</li>}
+          </ul>
+        </details>
+      )}
 
       {/* ── Sales Trends: Day-wise, Week-wise, Month-wise Charts ─────────── */}
       <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] shadow-sm space-y-4">
@@ -555,26 +345,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
           <div>
             <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
               <Calendar className="w-4 h-4 text-[var(--color-primary)]" />
-              <span>Sales & Order Volume Trends</span>
+              <span>Sales over time</span>
             </h3>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Day-by-day, weekly, and monthly breakdown to understand peak revenue cycles.
-            </p>
           </div>
 
           {/* View Switcher */}
           <div className="flex items-center bg-[var(--bg-app)] p-1 rounded-xl border border-[var(--border-default)]">
             {[
-              { id: 'day_wise', label: '📅 Day-wise' },
-              { id: 'week_wise', label: '📊 Week-wise' },
-              { id: 'month_wise', label: '📈 Month-wise' },
+              { id: 'day_wise', label: 'Daily' },
+              { id: 'week_wise', label: 'Weekly' },
+              { id: 'month_wise', label: 'Monthly' },
             ].map(v => (
               <button
                 key={v.id}
                 onClick={() => setChartView(v.id as ChartViewType)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   chartView === v.id
-                    ? 'bg-[var(--color-primary)] text-white shadow-sm'
+                    ? 'bg-aura-action text-white shadow-sm'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -648,7 +435,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
 
         {/* Day-wise Table Summary List */}
         {chartView === 'day_wise' && (
-          <div className="overflow-x-auto pt-2">
+          <details className="border-t border-aura-border pt-2">
+            <summary className="text-xs font-semibold cursor-pointer">Daily totals</summary>
+            <div className="overflow-x-auto mt-2">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-default)] text-[var(--text-muted)] font-bold">
@@ -673,7 +462,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </details>
         )}
       </div>
 
@@ -683,15 +473,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
           <div>
             <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
               <Utensils className="w-4 h-4 text-[var(--color-primary)]" />
-              <span>Complete Menu Items Performance Ranking</span>
+              <span>Dish performance</span>
             </h3>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Search, filter, and analyze sales velocity and profit margins for every item on your menu.
-            </p>
           </div>
-          <span className="text-xs font-bold text-[var(--text-secondary)]">
-            Showing {filteredItems.length} of {allItems.length} items
-          </span>
+          <button type="button" className="btn-secondary" aria-expanded={showCosts}
+            onClick={() => setShowCosts(visible => !visible)}>{showCosts ? 'Hide costs' : 'Show costs'}</button>
         </div>
 
         {/* Search & Filter Toolbar */}
@@ -701,14 +487,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
             <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search dish by name or category..."
+              aria-label="Search dishes" placeholder="Search dishes"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-8 py-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--color-primary)] font-medium"
             />
             {searchTerm && (
               <button
-                onClick={() => setSearchTerm('')}
+                aria-label="Clear dish search" onClick={() => setSearchTerm('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 ✕
@@ -719,135 +505,68 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate }) => {
           {/* Performance Filter Dropdown */}
           <div>
             <select
-              value={performanceFilter}
+              aria-label="Sales filter" value={performanceFilter}
               onChange={e => setPerformanceFilter(e.target.value as any)}
               className="w-full py-2 px-3 rounded-xl bg-[var(--bg-app)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-primary)] font-semibold"
             >
-              <option value="all">All Performance Levels</option>
-              <option value="most_ordered">🔥 Most Ordered (5+ sales)</option>
-              <option value="least_ordered">❄️ Least Ordered (&lt; 5 sales)</option>
-              <option value="high_margin">💰 High Margin (70%+ Profit)</option>
-              <option value="low_margin">⚠️ Low Margin (&lt; 50% Profit)</option>
+              <option value="all">All dishes</option>
+              <option value="most_ordered">Sold 5 or more</option>
+              <option value="least_ordered">Sold fewer than 5</option>
+              <option value="high_margin">Margin 70% or more</option>
+              <option value="low_margin">Margin below 50%</option>
             </select>
           </div>
 
           {/* Sort By Dropdown */}
           <div>
             <select
-              value={sortBy}
+              aria-label="Sort dishes" value={sortBy}
               onChange={e => setSortBy(e.target.value as any)}
               className="w-full py-2 px-3 rounded-xl bg-[var(--bg-app)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--color-primary)] font-semibold"
             >
-              <option value="qty_desc">Most Ordered First</option>
-              <option value="qty_asc">Least Ordered First</option>
-              <option value="revenue_desc">Highest Sales Revenue</option>
-              <option value="margin_desc">Highest Profit Margin</option>
-              <option value="price_desc">Highest Price First</option>
+              <option value="qty_desc">Most sold</option>
+              <option value="qty_asc">Least sold</option>
+              <option value="revenue_desc">Highest sales</option>
+              <option value="margin_desc">Highest margin</option>
+              <option value="price_desc">Highest price</option>
             </select>
           </div>
         </div>
 
-        {/* Category Pills Filter */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-          <span className="text-[11px] font-bold text-[var(--text-muted)] shrink-0 mr-1">Category:</span>
-          {categories.map(cat => (
-            <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 rounded-lg font-bold shrink-0 transition-all cursor-pointer capitalize ${
-                selectedCategory === cat
-                  ? 'bg-[var(--color-primary)] text-white shadow-sm'
-                  : 'bg-[var(--bg-app)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
+        <select aria-label="Dish category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}
+          className="input-base min-h-10 max-w-56">
+          {categories.map(category => <option key={category} value={category}>{category === 'all' ? 'All categories' : category}</option>)}
+        </select>
 
-        {/* Data Table */}
-        <div className="overflow-x-auto rounded-xl border border-[var(--border-default)]">
+        <div className="overflow-x-auto rounded-xl border border-aura-border">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--bg-app)] border-b border-[var(--border-default)] text-[var(--text-muted)] font-bold">
+            <thead className="bg-aura-dark border-b border-aura-border text-aura-muted">
               <tr>
-                <th className="py-3 px-4"># Rank</th>
-                <th className="py-3 px-4">Dish Name</th>
-                <th className="py-3 px-4">Category</th>
-                <th className="py-3 px-4 text-right">Selling Price</th>
-                <th className="py-3 px-4 text-right">Cost Price</th>
-                <th className="py-3 px-4 text-right">Units Sold</th>
-                <th className="py-3 px-4 text-right">Total Revenue</th>
-                <th className="py-3 px-4 text-right">Profit Margin</th>
-                <th className="py-3 px-4 text-center">Status / Advice</th>
+                <th scope="col" className="p-2 sm:px-3">Dish</th>
+                <th scope="col" className="p-2 text-right">Sold</th>
+                <th scope="col" className="p-2 text-right">Sales</th>
+                <th scope="col" className="p-2 text-right">Margin</th>
+                {showCosts && <>
+                  <th scope="col" className="p-2 text-right">Price</th>
+                  <th scope="col" className="p-2 text-right">Cost</th>
+                </>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-default)] bg-[var(--bg-card)]">
+            <tbody className="divide-y divide-aura-border">
               {paginatedItems.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-[var(--text-muted)]">
-                    No dishes matched your search and filter criteria.
-                  </td>
+                <tr><td colSpan={showCosts ? 6 : 4} className="p-6 text-center text-aura-muted">No matching dishes.</td></tr>
+              ) : paginatedItems.map((item, index) => (
+                <tr key={item.name + ':' + index}>
+                  <th scope="row" className="p-2 sm:px-3 text-left font-semibold break-words">{item.name}</th>
+                  <td className="p-2 text-right tabular-nums">{item.quantity_sold}</td>
+                  <td className="p-2 text-right tabular-nums whitespace-nowrap">{money(item.total_revenue)}</td>
+                  <td className="p-2 text-right tabular-nums">{item.margin_percent}%</td>
+                  {showCosts && <>
+                    <td className="p-2 text-right tabular-nums whitespace-nowrap">{money(item.unit_price)}</td>
+                    <td className="p-2 text-right tabular-nums whitespace-nowrap">{money(item.cost_price)}</td>
+                  </>}
                 </tr>
-              ) : (
-                paginatedItems.map((item, idx) => {
-                  const actualRank = (currentPage - 1) * pageSize + idx + 1;
-                  const isTopSeller = item.quantity_sold >= 8;
-                  const isSlowMover = item.quantity_sold <= 1;
-
-                  return (
-                    <tr key={idx} className="hover:bg-[var(--bg-app)] transition-colors">
-                      <td className="py-3 px-4 font-bold text-[var(--text-muted)]">
-                        #{actualRank}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="font-bold text-[var(--text-primary)] block">
-                          {item.name}
-                        </span>
-                        <span className="text-[10px] text-[var(--text-muted)]">
-                          {item.orders_count} orders contained this item
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-default)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                          {item.category}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-semibold text-[var(--text-primary)]">
-                        {currency}{item.unit_price}
-                      </td>
-                      <td className="py-3 px-4 text-right text-[var(--text-muted)]">
-                        {currency}{item.cost_price}
-                      </td>
-                      <td className="py-3 px-4 text-right font-black">
-                        <span className={`px-2 py-0.5 rounded-full ${
-                          isTopSeller ? 'bg-[var(--color-success-light)] text-[var(--color-success)]' :
-                          isSlowMover ? 'bg-[var(--color-danger-light)] text-[var(--color-danger)]' :
-                          'text-[var(--text-primary)]'
-                        }`}>
-                          {item.quantity_sold} sold
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-black text-[var(--color-primary)]">
-                        {currency}{item.total_revenue?.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3 px-4 text-right font-bold">
-                        <span className={item.margin_percent >= 70 ? 'text-[var(--color-success)]' : 'text-[var(--color-warning)]'}>
-                          {item.margin_percent}%
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        {isTopSeller ? (
-                          <span className="badge-success text-[10px]">🔥 High Demand</span>
-                        ) : isSlowMover ? (
-                          <span className="badge-danger text-[10px]">❄️ Slow Mover</span>
-                        ) : (
-                          <span className="badge-info text-[10px]">Consistent</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+              ))}
             </tbody>
           </table>
         </div>

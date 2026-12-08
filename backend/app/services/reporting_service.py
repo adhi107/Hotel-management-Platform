@@ -1,7 +1,87 @@
+from collections import Counter
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone, timedelta
 from app.core.database import get_collection
 from app.core.tenant_context import TenantContext
+
+
+ACTIVE_ORDER_STATUSES = {"new", "pending", "confirmed", "accepted", "preparing", "cooking", "ready"}
+BUSINESS_TZ = timezone(timedelta(hours=5, minutes=30))
+MIN_TIMESTAMP = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def live_timestamp(value):
+    try:
+        timestamp = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)
+    except (ValueError, AttributeError):
+        return None
+
+
+def live_date_window(period):
+    if period == "all":
+        return None, None
+    today = datetime.now(BUSINESS_TZ).date()
+    return today - timedelta(days={"today": 0, "7d": 6, "30d": 29}[period]), today
+
+
+def in_live_dates(value, start, end):
+    if start is None and end is None:
+        return True
+    timestamp = live_timestamp(value)
+    if timestamp is None:
+        return False
+    day = timestamp.astimezone(BUSINESS_TZ).date()
+    return (start is None or day >= start) and (end is None or day <= end)
+
+
+def live_hour(value):
+    timestamp = live_timestamp(value)
+    return timestamp.astimezone(BUSINESS_TZ).hour if timestamp else None
+
+
+def guests_served(order):
+    guests = order.get("guests")
+    return guests if isinstance(guests, int) and guests > 0 else 1
+
+
+def kitchen_timing(order, now):
+    if order.get("status") not in ACTIVE_ORDER_STATUSES:
+        return None
+    created = live_timestamp(order.get("created_at"))
+    if created is None:
+        return None
+    limit_minutes = 15 if order.get("order_type") == "takeaway" else 20
+    return "late" if (now - created) > timedelta(minutes=limit_minutes) else "on_time"
+
+
+def order_payments(order):
+    amounts = {}
+    if order.get("status") not in {"cancelled", "refunded", "voided"}:
+        for tender in order.get("payments") or []:
+            method = (tender.get("method") or "").strip().lower()
+            amount = tender.get("amount") or 0
+            if method and amount > 0 and tender.get("status") not in {"cancelled", "failed", "refunded", "pending", "voided"}:
+                amounts[method] = amounts.get(method, 0) + amount
+    return amounts
+
+
+def sold_items(orders):
+    items = Counter()
+    for order in orders:
+        for item in order.get("items") or []:
+            items[item.get("product_name") or "Item"] += item.get("quantity") or 0
+    return [{"name": name, "qty": quantity} for name, quantity in items.most_common()]
+
+
+def live_order_row(order):
+    return {
+        "id": order.get("id"), "order_number": order.get("order_number"),
+        "status": order.get("status"), "order_type": order.get("order_type") or "unknown",
+        "table_number": order.get("table_number"), "customer_name": order.get("customer_name"),
+        "grand_total": order.get("grand_total", 0), "items_count": len(order.get("items") or []),
+        "created_at": order.get("created_at"), "guests": guests_served(order),
+    }
 
 class ReportingService:
     def __init__(self):
@@ -14,61 +94,44 @@ class ReportingService:
 
     async def get_dashboard_metrics(self, timeframe: str = "today") -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
-        branch_id = TenantContext.get_branch_id()
-        
-        query = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
-        if branch_id:
-            query["branch_id"] = branch_id
+        period = timeframe if timeframe in {"today", "7d", "30d", "all"} else "today"
+        start, end = live_date_window(period)
+        week_start, today = live_date_window("7d")
+        history = await self.live_orders(min(start, week_start) if start else None, end)
+        orders = [order for order in history if in_live_dates(order.get("created_at"), start, end)]
+        completed = [order for order in orders if order.get("status") == "completed"]
+        expenses = await self.live_expenses(start, end)
 
-        orders = await self.orders_col.find(query).to_list(2000)
-        expenses = await self.expenses_col.find(query).to_list(500)
-        customers = await self.customers_col.find({"tenant_id": tenant_id}).to_list(500)
-
-        # Compute KPI totals
-        total_revenue = sum(o.get("grand_total", 0.0) for o in orders if o.get("status") != "cancelled")
-        total_orders = len(orders)
+        total_revenue = sum(order.get("grand_total", 0) for order in completed)
+        total_orders = len(completed)
         aov = round(total_revenue / total_orders, 2) if total_orders > 0 else 0.0
-        total_expenses = sum(e.get("amount", 0.0) for e in expenses)
-        tax_collected = sum(o.get("tax_amount", 0.0) for o in orders if o.get("status") != "cancelled")
-        discounts_given = sum(o.get("discount_amount", 0.0) for o in orders)
-        net_profit_estimate = max(0.0, round(total_revenue - total_expenses, 2))
+        total_expenses = sum(expense.get("amount", 0) for expense in expenses)
+        tax_collected = sum(order.get("tax_amount", 0) for order in completed)
+        discounts_given = sum(order.get("discount_amount", 0) for order in completed)
 
-        # Payment breakdown
         payment_split = {"Cash": 0.0, "UPI": 0.0, "Card": 0.0, "Khata": 0.0}
-        for o in orders:
-            for p in o.get("payments", []):
-                m = p.get("method", "cash").capitalize()
-                if m in payment_split:
-                    payment_split[m] += p.get("amount", 0.0)
-                else:
-                    payment_split["UPI"] += p.get("amount", 0.0)
+        for order in orders:
+            for method, amount in order_payments(order).items():
+                label = method.upper() if method == "upi" else method.replace("_", " ").title()
+                payment_split[label] = payment_split.get(label, 0) + amount
 
-        # Revenue trend (last 7 days simulation/breakdown)
-        days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        revenue_trend = [
-            {"day": d, "revenue": round(total_revenue * (0.10 + i * 0.03), 2), "orders": int(total_orders * (0.10 + i * 0.03))}
-            for i, d in enumerate(days)
-        ]
+        daily_revenue, daily_orders = Counter(), Counter()
+        for order in history:
+            timestamp = live_timestamp(order.get("created_at"))
+            if timestamp and order.get("status") == "completed":
+                day = timestamp.astimezone(BUSINESS_TZ).date()
+                daily_revenue[day] += order.get("grand_total", 0)
+                daily_orders[day] += 1
+        revenue_trend = []
+        for offset in range(7):
+            day = today - timedelta(days=6 - offset)
+            revenue_trend.append({
+                "day": day.strftime("%a"), "revenue": round(daily_revenue[day], 2), "orders": daily_orders[day],
+            })
 
-        # Top selling products
-        prod_map = {}
-        for o in orders:
-            for item in o.get("items", []):
-                name = item.get("product_name", "Item")
-                prod_map[name] = prod_map.get(name, 0) + item.get("quantity", 1)
-        
-        top_products = [{"name": k, "sales": v} for k, v in sorted(prod_map.items(), key=lambda x: x[1], reverse=True)[:5]]
-
-        # Restaurant Health Score (0 to 100)
-        health_score = 92
-        health_breakdown = {
-            "sales_performance": 95,
-            "margin_health": 88,
-            "inventory_efficiency": 90,
-            "kitchen_speed": 94,
-            "customer_retention": 91
-        }
-
+        active_orders = [order for order in orders if order.get("status") in ACTIVE_ORDER_STATUSES]
+        now = datetime.now(timezone.utc)
+        timing = Counter(kitchen_timing(order, now) for order in active_orders)
         return {
             "total_revenue": round(total_revenue, 2),
             "total_orders": total_orders,
@@ -76,13 +139,13 @@ class ReportingService:
             "total_expenses": round(total_expenses, 2),
             "tax_collected": round(tax_collected, 2),
             "discounts_given": round(discounts_given, 2),
-            "net_profit_estimate": net_profit_estimate,
-            "payment_split": payment_split,
+            "net_profit_estimate": round(total_revenue - total_expenses, 2),
+            "payment_split": {method: round(amount, 2) for method, amount in payment_split.items()},
             "revenue_trend": revenue_trend,
-            "top_products": top_products,
-            "health_score": health_score,
-            "health_breakdown": health_breakdown,
-            "total_customers": len(customers)
+            "top_products": [{"name": item["name"], "sales": item["qty"]} for item in sold_items(completed)[:5]],
+            "active_orders": len(active_orders),
+            "sla_breaches": timing["late"],
+            "total_customers": await self.customers_col.count_documents({"tenant_id": tenant_id, "is_deleted": {"$ne": True}}),
         }
 
     async def get_menu_intelligence(self) -> Dict[str, Any]:
@@ -124,166 +187,161 @@ class ReportingService:
             "dogs": dogs
         }
 
-    async def get_live_ops(self) -> Dict[str, Any]:
-        """Owner Live Operations dashboard data"""
+    def live_query(self) -> dict:
         tenant_id = TenantContext.get_tenant_id()
-        branch_id = TenantContext.get_branch_id()
-
-        query: Dict[str, Any] = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
-        if branch_id:
+        query = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+        if branch_id := TenantContext.get_branch_id():
             query["branch_id"] = branch_id
+        return query
 
-        all_orders = await self.orders_col.find(query).to_list(2000)
-        expenses = await self.expenses_col.find(query).to_list(500)
-        customers = await self.customers_col.find({"tenant_id": tenant_id}).to_list(500)
+    async def live_orders(self, start=None, end=None) -> list[dict]:
+        orders = []
+        async for order in self.orders_col.find(self.live_query()):
+            if in_live_dates(order.get("created_at"), start, end):
+                orders.append(order)
+        return orders
 
+    async def live_expenses(self, start, end) -> list[dict]:
+        expenses = []
+        async for expense in self.expenses_col.find(self.live_query()):
+            if in_live_dates(expense.get("expense_date") or expense.get("created_at"), start, end):
+                expenses.append(expense)
+        return expenses
+
+    async def get_live_ops(self, period: str = "all") -> Dict[str, Any]:
+        start, end = live_date_window(period)
+        orders = await self.live_orders(start, end)
+        expenses = await self.live_expenses(start, end)
         now = datetime.now(timezone.utc)
-
-        # Active orders by status
-        active_orders = [o for o in all_orders if o.get("status") in ["confirmed", "accepted", "preparing", "ready"]]
-        completed_orders = [o for o in all_orders if o.get("status") == "completed"]
-        cancelled_orders = [o for o in all_orders if o.get("status") == "cancelled"]
-
-        # Revenue calculations
-        total_revenue = sum(o.get("grand_total", 0.0) for o in completed_orders)
-        total_expenses = sum(e.get("amount", 0.0) for e in expenses)
-        net_profit = max(0.0, total_revenue - total_expenses)
-        profit_margin = round((net_profit / total_revenue * 100), 1) if total_revenue > 0 else 0.0
-
-        # Live revenue: orders placed in last 60 minutes
-        recent_revenue = 0.0
-        recent_orders = []
-        cutoff = now - timedelta(hours=1)
-        for o in all_orders:
-            created = o.get("created_at")
-            if created:
-                try:
-                    if isinstance(created, str):
-                        created_dt = datetime.fromisoformat(created.replace('Z', '+00:00'))
-                    else:
-                        created_dt = created
-                    if created_dt > cutoff and o.get("status") not in ["cancelled"]:
-                        recent_revenue += o.get("grand_total", 0.0)
-                        recent_orders.append(o)
-                except Exception:
-                    pass
-
-        # Payment split
-        payment_split = {"Cash": 0.0, "UPI": 0.0, "Card": 0.0, "Khata": 0.0}
-        for o in completed_orders:
-            for p in o.get("payments", []):
-                m = p.get("method", "cash").capitalize()
-                if m in payment_split:
-                    payment_split[m] += p.get("amount", 0.0)
-                else:
-                    payment_split["UPI"] += p.get("amount", 0.0)
-
-        # Top items right now (from active orders)
-        live_items = {}
-        for o in active_orders:
-            for item in o.get("items", []):
-                name = item.get("product_name", "Item")
-                live_items[name] = live_items.get(name, 0) + item.get("quantity", 1)
-        top_live_items = [{"name": k, "qty": v} for k, v in sorted(live_items.items(), key=lambda x: x[1], reverse=True)[:5]]
-
-        # Order type distribution
-        order_types = {}
-        for o in all_orders:
-            ot = o.get("order_type", "dine_in")
-            order_types[ot] = order_types.get(ot, 0) + 1
-
-        # Recent 10 orders for live feed
-        sorted_orders = sorted(all_orders, key=lambda x: x.get("created_at", ""), reverse=True)[:10]
-        live_feed = []
-        for o in sorted_orders:
-            live_feed.append({
-                "id": o.get("id"),
-                "order_number": o.get("order_number"),
-                "status": o.get("status"),
-                "order_type": o.get("order_type"),
-                "table_number": o.get("table_number"),
-                "customer_name": o.get("customer_name"),
-                "grand_total": o.get("grand_total", 0),
-                "items_count": len(o.get("items", [])),
-                "created_at": o.get("created_at"),
-            })
-
-        # SLA performance
-        sla_ok = 0
-        sla_breach = 0
-        for o in active_orders:
-            created = o.get("created_at")
-            if created:
-                try:
-                    if isinstance(created, str):
-                        created_dt = datetime.fromisoformat(created.replace('Z', '+00:00'))
-                    else:
-                        created_dt = created
-                    elapsed = (now - created_dt).total_seconds()
-                    sla_target = 900 if o.get("order_type") == "takeaway" else 1200
-                    if elapsed > sla_target:
-                        sla_breach += 1
-                    else:
-                        sla_ok += 1
-                except Exception:
-                    sla_ok += 1
-
+        active = [order for order in orders if order.get("status") in ACTIVE_ORDER_STATUSES]
+        finished = [order for order in orders if order.get("status") == "completed"]
+        recent = [order for order in orders if (live_timestamp(order.get("created_at")) or MIN_TIMESTAMP) > now - timedelta(hours=1)]
+        revenue = sum(order.get("grand_total", 0) for order in finished)
+        expense_total = sum(expense.get("amount", 0) for expense in expenses)
+        profit = revenue - expense_total
+        timing = Counter(kitchen_timing(order, now) for order in active)
+        payments = {}
+        for order in orders:
+            for name, amount in order_payments(order).items():
+                payments[name] = payments.get(name, 0) + amount
+        type_counts = Counter(order.get("order_type") or "unknown" for order in orders)
+        orders.sort(key=lambda order: live_timestamp(order.get("created_at")) or MIN_TIMESTAMP, reverse=True)
         return {
-            "total_revenue": round(total_revenue, 2),
-            "net_profit": round(net_profit, 2),
-            "profit_margin_pct": profit_margin,
-            "total_orders": len(all_orders),
-            "completed_orders": len(completed_orders),
-            "active_orders": len(active_orders),
-            "cancelled_orders": len(cancelled_orders),
-            "recent_revenue_1h": round(recent_revenue, 2),
-            "recent_orders_1h": len(recent_orders),
-            "total_customers": len(customers),
-            "payment_split": payment_split,
-            "top_live_items": top_live_items,
-            "order_types": order_types,
-            "live_feed": live_feed,
-            "sla_ok": sla_ok,
-            "sla_breach": sla_breach,
-            "avg_order_value": round(total_revenue / max(len(completed_orders), 1), 2),
+            "total_revenue": round(revenue, 2),
+            "total_expenses": round(expense_total, 2),
+            "net_profit": round(profit, 2),
+            "profit_margin_pct": round(profit / revenue * 100, 1) if revenue else 0,
+            "total_orders": len(orders),
+            "completed_orders": len(finished),
+            "active_orders": len(active),
+            "cancelled_orders": sum(order.get("status") == "cancelled" for order in orders),
+            "recent_revenue_1h": round(sum(order.get("grand_total", 0) for order in recent if order.get("status") == "completed"), 2),
+            "recent_orders_1h": sum(order.get("status") != "cancelled" for order in recent),
+            "total_customers": sum(guests_served(order) for order in finished),
+            "payment_split": {key: round(amount, 2) for key, amount in payments.items()},
+            "top_live_items": sold_items(finished)[:5],
+            "order_types": dict(type_counts),
+            "live_feed": [live_order_row(order) for order in orders[:10]],
+            "sla_ok": timing["on_time"],
+            "sla_breach": timing["late"],
+            "avg_order_value": round(revenue / len(finished), 2) if finished else 0,
         }
 
-    async def get_hourly_heatmap(self) -> Dict[str, Any]:
-        """Hourly revenue and order count heatmap"""
-        tenant_id = TenantContext.get_tenant_id()
-        branch_id = TenantContext.get_branch_id()
+    async def get_live_order_details(
+        self, metric, period, from_date, to_date, payment, order_type, status,
+        search, item, min_amount, max_amount, hour, sort, page, page_size,
+    ) -> dict:
+        start, end = live_date_window(period) if not (from_date or to_date) else (from_date, to_date)
+        orders = await self.live_orders(start, end)
+        now = datetime.now(timezone.utc)
+        if metric in {"revenue", "profit", "average", "finished", "customers", "items"}:
+            orders = [order for order in orders if order.get("status") == "completed"]
+        elif metric == "active":
+            orders = [order for order in orders if order.get("status") in ACTIVE_ORDER_STATUSES]
+        elif metric == "cancelled":
+            orders = [order for order in orders if order.get("status") == "cancelled"]
+        elif metric in {"on_time", "late"}:
+            orders = [order for order in orders if kitchen_timing(order, now) == metric]
 
-        query: Dict[str, Any] = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
-        if branch_id:
-            query["branch_id"] = branch_id
+        rows = []
+        detail_orders = []
+        payments = Counter()
+        types = Counter()
+        term = search.strip().casefold()
+        for order in orders:
+            if hour is not None and live_hour(order.get("created_at")) != hour:
+                continue
+            if status and order.get("status") != status:
+                continue
+            if order_type and (order.get("order_type") or "unknown") != order_type:
+                continue
+            if term and not any(term in str(order.get(key) or "").casefold() for key in ("order_number", "customer_name", "table_number")):
+                continue
+            if item and not any(line.get("product_name") == item for line in order.get("items") or []):
+                continue
+            tenders = order_payments(order)
+            if (payment and payment not in tenders) or (metric == "payments" and not tenders):
+                continue
+            amount = round(
+                tenders.get(payment, 0) if payment else
+                sum(tenders.values()) if metric == "payments" else order.get("grand_total", 0),
+                2,
+            )
+            if (min_amount is not None and amount < min_amount) or (max_amount is not None and amount > max_amount):
+                continue
+            row = live_order_row(order)
+            row["amount"] = amount
+            rows.append(row)
+            detail_orders.append(order)
+            payments.update(tenders)
+            types[row["order_type"]] += 1
 
-        all_orders = await self.orders_col.find(query).to_list(2000)
+        if sort in {"amount_high", "amount_low"}:
+            rows.sort(key=lambda row: (row["amount"], str(row["created_at"] or ""), row["id"] or ""), reverse=sort == "amount_high")
+        else:
+            rows.sort(key=lambda row: (live_timestamp(row["created_at"]) or MIN_TIMESTAMP, row["id"] or ""), reverse=sort != "oldest")
+
+        expenses = []
+        if metric == "profit":
+            expenses = [{
+                "id": expense.get("id"), "title": expense.get("title") or "Expense",
+                "date": expense.get("expense_date"), "amount": expense.get("amount", 0),
+            } for expense in await self.live_expenses(start, end)]
+
+        offset = (page - 1) * page_size
+        return {
+            "orders": rows[offset:offset + page_size],
+            "total": len(rows),
+            "amount": round(sum(row["amount"] for row in rows), 2),
+            "customers": sum(row["guests"] for row in rows),
+            "items": sold_items(detail_orders) if metric == "items" else [],
+            "payments": dict(payments) if metric == "payments" else {},
+            "order_types": dict(types) if metric == "types" else {},
+            "expenses": expenses,
+        }
+
+    async def get_hourly_heatmap(self, period: str = 'all') -> Dict[str, Any]:
+        all_orders = await self.live_orders(*live_date_window(period))
 
         # Build hourly buckets 0-23
         hourly = {str(h).zfill(2): {"hour": f"{str(h).zfill(2)}:00", "orders": 0, "revenue": 0.0} for h in range(24)}
 
-        for o in all_orders:
-            created = o.get("created_at")
-            if created:
-                try:
-                    if isinstance(created, str):
-                        dt = datetime.fromisoformat(created.replace('Z', '+00:00'))
-                    else:
-                        dt = created
-                    # Convert to IST (UTC+5:30)
-                    ist_dt = dt + timedelta(hours=5, minutes=30)
-                    h_key = str(ist_dt.hour).zfill(2)
-                    hourly[h_key]["orders"] += 1
-                    if o.get("status") != "cancelled":
-                        hourly[h_key]["revenue"] += o.get("grand_total", 0.0)
-                except Exception:
-                    pass
+        for order in all_orders:
+            hour = live_hour(order.get("created_at"))
+            if hour is None:
+                continue
+            slot = hourly[f"{hour:02}"]
+            slot["orders"] += 1
+            if order.get("status") == "completed":
+                slot["revenue"] += order.get("grand_total", 0.0)
 
         # Only return hours with data or business hours 8am-11pm
         heatmap = []
-        for h in range(8, 24):
+        for h in range(24):
             key = str(h).zfill(2)
             slot = hourly[key]
+            if h < 8 and not slot["orders"]:
+                continue
             heatmap.append({
                 "hour": slot["hour"],
                 "orders": slot["orders"],

@@ -50,6 +50,16 @@ export interface FeatureFlags {
   multi_brand?: boolean;
 }
 
+export interface BillCharge {
+  name: string;
+  amount: number;
+}
+
+export interface BillTemplate {
+  paper_size: '58mm' | '80mm' | 'a4';
+  charges: BillCharge[];
+}
+
 export interface WhiteLabelConfig {
   restaurant_name: string;
   tagline?: string;
@@ -98,6 +108,7 @@ export interface Tenant {
   plan: string;
   features: FeatureFlags;
   config: WhiteLabelConfig;
+  bill_template?: BillTemplate;
 }
 
 export interface Branch {
@@ -173,7 +184,10 @@ export interface Order {
   tax_amount: number;
   discount_amount: number;
   grand_total: number;
-  status: 'draft' | 'confirmed' | 'accepted' | 'preparing' | 'ready' | 'served' | 'completed' | 'cancelled';
+  source?: 'guest_booking';
+  guests?: number;
+  approved_at?: string;
+  status: 'draft' | 'pending_approval' | 'confirmed' | 'accepted' | 'preparing' | 'ready' | 'served' | 'completed' | 'cancelled';
   payment_status: 'pending' | 'partially_paid' | 'paid';
   payments?: Array<{
     method: string;

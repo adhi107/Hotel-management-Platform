@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, ConfigDict
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, ConfigDict, StringConstraints
+from typing import Annotated, Optional, List, Literal
 from app.models.order import OrderItem, PaymentTender, SelectedModifier
 
 class QuickSaleItem(BaseModel):
@@ -53,6 +53,22 @@ class CreateOrderRequest(BaseModel):
     notes: Optional[str] = None
     kitchen_notes: Optional[str] = None
     idempotency_key: Optional[str] = None
+    expected_total: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class BillCharge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    amount: float = Field(gt=0, le=999999, multiple_of=0.01, allow_inf_nan=False)
+
+
+class BillCharges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    charges: List[BillCharge] = Field(default_factory=list, max_length=8)
+
+
+class BillTemplate(BillCharges):
+    paper_size: Literal["58mm", "80mm", "a4"] = "a4"
 
 class UpdateOrderItemsRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")

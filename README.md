@@ -49,6 +49,9 @@ Built with **FastAPI**, **Pydantic v2**, **Motor (Async MongoDB)**, **Redis**, *
 ## 🚀 Quick Start Guide
 
 ### 1. Run with Docker Compose
+
+Set `SECRET_KEY` and `REFRESH_SECRET_KEY` in a local `.env` file before starting Compose. Generate each value independently with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. The stack runs in production mode and stores restaurant records in the MongoDB volume.
+
 ```bash
 docker-compose up --build
 ```
@@ -57,30 +60,43 @@ docker-compose up --build
 
 ### 2. Run Locally for Development
 
-#### Backend:
-```bash
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+Use the Python installation on your PATH. If the backend dependencies are missing, install them once from the repository root in PowerShell:
+
+```powershell
+python -m pip install --user -r backend/requirements.txt
 ```
 
-#### Frontend:
+To run only the backend from the repository root:
+
+```powershell
+cd backend
+uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+Check `http://127.0.0.1:8001/health` before starting a second backend on the same port.
+
+To start both services, run these commands from the repository root:
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
+Open `http://127.0.0.1:5173`. The launcher uses `uvicorn` from your PATH, or the Python executable specified by `AURA_PYTHON`. It reuses an existing FastAPI server on port 8001. You can set `AURA_DEV_API_PORT` if your backend uses a different port.
+
 ---
 
 ## 🔑 Pre-Seeded Demo Test Accounts
 
-| Role | Email | Password | Preloaded Workspace |
+The development backend creates these accounts at startup. To create or restore the four demo logins explicitly, run `curl.exe -X POST http://127.0.0.1:8001/api/v1/seed/generate` against the development server. The seed writes only to the separate demo restaurant.
+
+| Role | Username | Password | Preloaded Workspace |
 | :--- | :--- | :--- | :--- |
-| **Organization Owner** | `owner@aura.io` | `password123` | Full Enterprise Flagship & Multi-Branch |
-| **POS Cashier** | `cashier@aura.io` | `password123` | Quick Sale, POS Checkout & Bills |
-| **Head Chef** | `chef@aura.io` | `password123` | Multi-Station KDS & Kitchen Tickets |
-| **Super Admin** | `admin@aura.io` | `password123` | SaaS Administration Console |
+| **Tenant Owner** | `admin` | `12345` | Full Enterprise Flagship & Multi-Branch |
+| **POS Cashier** | `cashier` | `12345` | Quick Sale, POS Checkout & Bills |
+| **Head Chef** | `Headchef` | `12345` | Multi-Station KDS & Kitchen Tickets |
+| **Super Admin** | `superadmin` | `12345` | SaaS Administration Console |
 
 ---
 

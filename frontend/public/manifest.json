@@ -1,17 +1,17 @@
 {
-  "short_name": "NOVAFOOD",
-  "name": "NOVAFOOD OS - Universal F&B Operating System",
+  "short_name": "Hotel Management",
+  "name": "Hotel Management",
   "icons": [
     {
-      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='%236C63FF'><rect width='512' height='512' rx='128' fill='%23080808'/><path d='M256 120L360 224H152L256 120zM152 288h208l-104 104-104-104z' fill='%236C63FF'/></svg>",
+      "src": "/hotel-management.svg",
       "type": "image/svg+xml",
-      "sizes": "512x512",
+      "sizes": "any",
       "purpose": "any maskable"
     }
   ],
   "start_url": "/",
-  "background_color": "#080808",
-  "theme_color": "#080808",
+  "background_color": "#213a30",
+  "theme_color": "#213a30",
   "display": "standalone",
   "orientation": "portrait-primary",
   "categories": ["business", "food", "productivity", "finance"],

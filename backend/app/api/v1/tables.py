@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, Query, Body
+from fastapi import APIRouter, Depends, Query
 from app.schemas.common import APIResponse
 from app.schemas.table import TableCreateRequest, TableUpdateRequest
 from app.services.table_service import TableService
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, use_requested_branch
 
-router = APIRouter(prefix="/tables", tags=["Tables & Floor Plan"])
+router = APIRouter(prefix="/tables", tags=["Tables & Floor Plan"], dependencies=[Depends(use_requested_branch)])
 table_service = TableService()
 
 @router.get("/floor-plan", response_model=APIResponse[dict])

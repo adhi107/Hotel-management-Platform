@@ -2,15 +2,27 @@ import uuid
 import random
 from typing import Dict, Any, List
 from datetime import datetime, timezone, timedelta
-from app.core.database import get_collection, get_database
-from app.core.security import get_password_hash
+from app.core.config import DEMO_TENANT_ID, settings
+from app.core.database import get_database
+from app.core.exceptions import ForbiddenException
+from app.core.security import get_password_hash, verify_password
 import logging
 
 logger = logging.getLogger("aura.seed")
 
+DEMO_USERNAME_BY_ID = {
+    "user-owner": "admin",
+    "user-chef": "Headchef",
+    "user-super-admin": "superadmin",
+    "user-cashier": "cashier",
+}
+DEMO_PASSWORD = "12345"
+
 class SeedService:
     @staticmethod
-    async def seed_enterprise_data() -> Dict[str, Any]:
+    async def seed_enterprise_data(*, restore_demo_logins: bool = False) -> Dict[str, Any]:
+        if not settings.demo_accounts_enabled:
+            raise ForbiddenException("Demo accounts can only be seeded in development.")
         db = get_database()
         if db is None:
             return {"status": "error", "message": "Database not available"}
@@ -18,16 +30,29 @@ class SeedService:
         logger.info("Starting comprehensive realistic enterprise seed data generation...")
 
         # 1. Organization & Tenant
-        tenant_id = "tenant-aura-enterprise-001"
+        tenant_id = DEMO_TENANT_ID
         org_id = "org-aura-hospitality-001"
+        branch_1_id = "branch-hitec-city"
+        branch_2_id = "branch-jubilee-hills"
+        branch_3_id = "branch-gachibowli"
         
         # Check if already seeded
         existing = await db["tenants"].find_one({"id": tenant_id})
         if existing:
+            active_branches = await db["branches"].find({
+                "tenant_id": tenant_id, "is_deleted": {"$ne": True}, "is_active": {"$ne": False},
+            }).to_list(100)
+            branch_ids = [branch["id"] for branch in active_branches]
+            if branch_ids and branch_1_id not in branch_ids:
+                branch_1_id = branch_ids[0]
+                org_id = active_branches[0].get("organization_id") or org_id
+            await SeedService._seed_demo_users(
+                db["users"], org_id, branch_1_id, branch_2_id, branch_3_id,
+                restore_demo_logins=restore_demo_logins,
+            )
             # Ensure recipes exist
             rec_count = await db["recipes"].count_documents({"tenant_id": tenant_id})
             if rec_count == 0:
-                branch_1_id = "branch-indiranagar-flagship"
                 recipes_data = [
                     {
                         "_id": "rec-hyderabadi-biryani",
@@ -231,9 +256,6 @@ class SeedService:
             }
         ])
 
-        branch_1_id = "branch-hitec-city"
-        branch_2_id = "branch-jubilee-hills"
-        branch_3_id = "branch-gachibowli"
 
         branches = [
             {
@@ -291,101 +313,10 @@ class SeedService:
         await db["branches"].insert_many(branches)
 
         # 3. Roles & Users
-        pwd_hash = get_password_hash("password123")
-        users = [
-            {
-                "_id": "user-super-admin",
-                "id": "user-super-admin",
-                "tenant_id": tenant_id,
-                "email": "admin@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Antigravity Super Admin",
-                "role": "super_admin",
-                "is_super_admin": True,
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-owner",
-                "id": "user-owner",
-                "tenant_id": tenant_id,
-                "organization_id": org_id,
-                "branch_id": branch_1_id,
-                "email": "owner@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Rajeev Sharma (Owner)",
-                "role": "organization_owner",
-                "assigned_branch_ids": [branch_1_id, branch_2_id, branch_3_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-manager",
-                "id": "user-manager",
-                "tenant_id": tenant_id,
-                "branch_id": branch_1_id,
-                "email": "manager@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Priya Reddy (Branch Manager)",
-                "role": "branch_manager",
-                "assigned_branch_ids": [branch_1_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-cashier",
-                "id": "user-cashier",
-                "tenant_id": tenant_id,
-                "branch_id": branch_1_id,
-                "email": "cashier@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Vikram Sen (POS Cashier)",
-                "role": "cashier",
-                "assigned_branch_ids": [branch_1_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-chef",
-                "id": "user-chef",
-                "tenant_id": tenant_id,
-                "branch_id": branch_1_id,
-                "email": "chef@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Sanjeev Verma (Executive Chef)",
-                "role": "chef",
-                "assigned_branch_ids": [branch_1_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-waiter",
-                "id": "user-waiter",
-                "tenant_id": tenant_id,
-                "branch_id": branch_1_id,
-                "email": "waiter@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Rahul Das (Captain)",
-                "role": "waiter",
-                "assigned_branch_ids": [branch_1_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            },
-            {
-                "_id": "user-inventory",
-                "id": "user-inventory",
-                "tenant_id": tenant_id,
-                "branch_id": branch_1_id,
-                "email": "inventory@aura.io",
-                "hashed_password": pwd_hash,
-                "full_name": "Ananya Roy (Inventory Lead)",
-                "role": "inventory_manager",
-                "assigned_branch_ids": [branch_1_id, branch_2_id],
-                "is_active": True,
-                "created_at": datetime.now(timezone.utc).isoformat()
-            }
-        ]
-        await db["users"].insert_many(users)
+        await SeedService._seed_demo_users(
+            db["users"], org_id, branch_1_id, branch_2_id, branch_3_id,
+            restore_demo_logins=restore_demo_logins,
+        )
 
         # 4. Floors, Sections & Tables
         floor_id = "floor-ground"
@@ -886,10 +817,130 @@ class SeedService:
             "status": "success",
             "message": "Enterprise seed dataset successfully generated",
             "tenant_id": tenant_id,
-            "test_accounts": [
-                {"email": "admin@aura.io", "password": "password123", "role": "Super Admin"},
-                {"email": "owner@aura.io", "password": "password123", "role": "Organization Owner"},
-                {"email": "cashier@aura.io", "password": "password123", "role": "Cashier (POS)"},
-                {"email": "chef@aura.io", "password": "password123", "role": "Chef (KDS)"}
-            ]
         }
+
+    @staticmethod
+    async def _seed_demo_users(
+        users_collection, org_id: str, branch_1_id: str, branch_2_id: str, branch_3_id: str,
+        *, restore_demo_logins: bool,
+    ):
+        tenant_id = DEMO_TENANT_ID
+        users = [
+            {
+                "_id": "user-super-admin",
+                "id": "user-super-admin",
+                "tenant_id": tenant_id,
+                "email": "admin@aura.io",
+                "full_name": "Antigravity Super Admin",
+                "role": "super_admin",
+                "is_super_admin": True,
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-owner",
+                "id": "user-owner",
+                "tenant_id": tenant_id,
+                "organization_id": org_id,
+                "branch_id": branch_1_id,
+                "email": "owner@aura.io",
+                "full_name": "Rajeev Sharma (Owner)",
+                "role": "organization_owner",
+                "assigned_branch_ids": [branch_1_id, branch_2_id, branch_3_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-manager",
+                "id": "user-manager",
+                "tenant_id": tenant_id,
+                "branch_id": branch_1_id,
+                "email": "manager@aura.io",
+                "full_name": "Priya Reddy (Branch Manager)",
+                "role": "branch_manager",
+                "assigned_branch_ids": [branch_1_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-cashier",
+                "id": "user-cashier",
+                "tenant_id": tenant_id,
+                "branch_id": branch_1_id,
+                "email": "cashier@aura.io",
+                "full_name": "Vikram Sen (POS Cashier)",
+                "role": "cashier",
+                "assigned_branch_ids": [branch_1_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-chef",
+                "id": "user-chef",
+                "tenant_id": tenant_id,
+                "branch_id": branch_1_id,
+                "email": "chef@aura.io",
+                "full_name": "Sanjeev Verma (Executive Chef)",
+                "role": "chef",
+                "assigned_branch_ids": [branch_1_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-waiter",
+                "id": "user-waiter",
+                "tenant_id": tenant_id,
+                "branch_id": branch_1_id,
+                "email": "waiter@aura.io",
+                "full_name": "Rahul Das (Captain)",
+                "role": "waiter",
+                "assigned_branch_ids": [branch_1_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            },
+            {
+                "_id": "user-inventory",
+                "id": "user-inventory",
+                "tenant_id": tenant_id,
+                "branch_id": branch_1_id,
+                "email": "inventory@aura.io",
+                "full_name": "Ananya Roy (Inventory Lead)",
+                "role": "inventory_manager",
+                "assigned_branch_ids": [branch_1_id, branch_2_id],
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+        ]
+        password_hashes = {}
+        for user in users:
+            username = DEMO_USERNAME_BY_ID.get(user["id"])
+            scope = {"_id": user["_id"], "tenant_id": tenant_id}
+            existing = await users_collection.find_one(scope)
+            password = DEMO_PASSWORD if username else "password123"
+            updates = {}
+            if existing:
+                if username is None:
+                    continue
+                if restore_demo_logins:
+                    updates = {
+                        "role": user["role"],
+                        "is_active": True,
+                        "is_deleted": False,
+                        "is_super_admin": user.get("is_super_admin", False),
+                    }
+                needs_password = existing.get("username") != username or (restore_demo_logins and not verify_password(
+                    password, existing.get("hashed_password", ""),
+                ))
+                if needs_password:
+                    if password not in password_hashes:
+                        password_hashes[password] = get_password_hash(password)
+                    updates.update(username=username, hashed_password=password_hashes[password])
+                if updates:
+                    await users_collection.update_one(scope, {"$set": updates})
+            else:
+                if password not in password_hashes:
+                    password_hashes[password] = get_password_hash(password)
+                user["hashed_password"] = password_hashes[password]
+                if username is not None:
+                    user["username"] = username
+                await users_collection.update_one(scope, {"$setOnInsert": user}, upsert=True)

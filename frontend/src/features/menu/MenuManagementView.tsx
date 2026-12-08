@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
 import { 
   UtensilsCrossed, 
   Plus, 
   Search, 
-  DollarSign, 
+
   CheckCircle2, 
   Clock, 
   X, 
@@ -25,7 +26,6 @@ import api from '../../services/api';
 import { Product, Category } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
 import { useToast } from '../../context/ToastContext';
-import { DEFAULT_PRODUCTS, DEFAULT_CATEGORIES } from '../../utils/defaultCatalog';
 import { Pagination } from '../../components/Pagination';
 
 const FOOD_PRESET_IMAGES = [
@@ -46,10 +46,13 @@ const FOOD_PRESET_IMAGES = [
 export const MenuManagementView: React.FC = () => {
   const { tenant } = useAuthStore();
   const toast = useToast();
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [availability, setAvailability] = useState('all');
+  const [changingDish, setChangingDish] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   
   // Create Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -80,19 +83,19 @@ export const MenuManagementView: React.FC = () => {
   const fetchData = async () => {
     try {
       const [pRes, cRes] = await Promise.all([
-        api.get('/menu/products'),
+        api.get('/menu/products', { params: { include_unavailable: true } }),
         api.get('/menu/categories')
       ]);
-      const pList = pRes.data.data?.length > 0 ? pRes.data.data : DEFAULT_PRODUCTS;
-      const cList = cRes.data.data?.length > 0 ? cRes.data.data : DEFAULT_CATEGORIES;
+      const pList = pRes.data.data ?? [];
+      const cList = cRes.data.data ?? [];
+      setLoadError(false);
       setProducts(pList);
       setCategories(cList);
       if (cList.length > 0 && !newProdCat) {
         setNewProdCat(cList[0].id);
       }
-    } catch (err) {
-      setProducts(DEFAULT_PRODUCTS);
-      setCategories(DEFAULT_CATEGORIES);
+    } catch {
+      setLoadError(true);
     }
   };
 
@@ -100,7 +103,7 @@ export const MenuManagementView: React.FC = () => {
     fetchData();
   }, []);
 
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   // Helper to convert uploaded File to Base64 data URL
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
@@ -186,20 +189,8 @@ export const MenuManagementView: React.FC = () => {
       toast.success('Dish Updated', `"${editName}" updated successfully.`);
       setEditingProduct(null);
       fetchData();
-    } catch (err: any) {
-      setProducts(prev => prev.map(p => p.id === editingProduct.id ? {
-        ...p,
-        name: editName,
-        base_price: editPrice,
-        cost_price: editCostPrice,
-        category_id: editCat,
-        kitchen_station: editStation,
-        image_url: editImageUrl || p.image_url,
-        is_vegetarian: editIsVeg,
-        is_available: editIsAvailable
-      } : p));
-      toast.success('Dish Updated', `"${editName}" updated.`);
-      setEditingProduct(null);
+    } catch {
+      toast.error('Couldn’t update the dish', 'Try again.');
     }
   };
 
@@ -219,14 +210,38 @@ export const MenuManagementView: React.FC = () => {
   const [pageSize, setPageSize] = useState(8);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
+  const setDishAvailability = async (dish: Product) => {
+    setChangingDish(dish.id);
+    const makeAvailable = dish.is_available === false;
+    try {
+      const res = await api.patch(`/menu/products/${encodeURIComponent(dish.id)}/availability`, { is_available: makeAvailable });
+      setProducts(current => current.map(product => product.id === dish.id ? res.data.data : product));
+      toast.success(makeAvailable ? 'Dish is available' : 'Dish hidden from ordering');
+    } catch {
+      toast.error('Couldn’t update availability', 'Try again.');
+    } finally {
+      setChangingDish(null);
+    }
+  };
+
+  const availabilityButton = (product: Product) => (
+    <button type="button" className={product.is_available === false ? 'btn-secondary min-h-10 text-xs' : 'btn-ghost min-h-10 text-xs'}
+      aria-label={`${product.is_available === false ? 'Make available' : 'Mark unavailable'} ${product.name}`}
+      disabled={changingDish !== null} onClick={() => void setDishAvailability(product)}>
+      {changingDish === product.id ? 'Saving…' : product.is_available === false ? 'Make available' : 'Mark unavailable'}
+    </button>
+  );
+
   const filtered = products.filter(p => {
     const matchesCat = activeCategory === 'all' || p.category_id === activeCategory;
     const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase()) || 
                           (p.kitchen_station && p.kitchen_station.toLowerCase().includes(search.toLowerCase()));
-    return matchesCat && matchesSearch;
+    const matchesAvailability = availability === 'all' || (availability === 'available') === (p.is_available !== false);
+    return matchesCat && matchesSearch && matchesAvailability;
   });
 
-  const paginatedProducts = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const safePage = Math.min(currentPage, Math.max(1, Math.ceil(filtered.length / pageSize)));
+  const paginatedProducts = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="p-4 md:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto font-sans">
@@ -236,13 +251,13 @@ export const MenuManagementView: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-aura-text tracking-tight flex items-center gap-2">
             <UtensilsCrossed className="w-6 h-6 text-zinc-900 dark:text-white" />
-            <span>Menu Dishes & Catalog</span>
+            <span>Menu</span>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-aura-text font-bold border border-aura-border">
               {products.length} Dishes
             </span>
           </h1>
           <p className="text-xs text-aura-muted mt-1">
-            Manage dish details, upload custom food photos, configure pricing, and assign kitchen stations.
+            Add dishes, set prices, and choose where each item is prepared.
           </p>
         </div>
 
@@ -258,7 +273,7 @@ export const MenuManagementView: React.FC = () => {
           className="h-10 px-4 rounded-xl bg-zinc-900 hover:bg-black dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-bold shadow-md flex items-center gap-2 transition-all active:scale-95 cursor-pointer self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>Add New Dish</span>
+          <span>Add dish</span>
         </button>
       </div>
 
@@ -268,7 +283,7 @@ export const MenuManagementView: React.FC = () => {
           <Search className="w-4 h-4 text-aura-muted absolute left-3.5 top-3" />
           <input
             type="text"
-            placeholder="Search dishes by name or station..."
+            placeholder="Search by dish or kitchen station"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -340,6 +355,14 @@ export const MenuManagementView: React.FC = () => {
       </div>
 
       {/* Dishes Display: Grid or Table with Pagination */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <select aria-label="Dish availability" className="input-base min-h-11 w-auto" value={availability}
+          onChange={event => { setAvailability(event.target.value); setCurrentPage(1); }}>
+          <option value="all">All dishes</option><option value="available">Available</option><option value="unavailable">Unavailable</option>
+        </select>
+        {loadError && <p role="alert" className="text-sm text-aura-rose">Couldn’t load the menu. <button type="button" onClick={() => void fetchData()} className="underline">Retry</button></p>}
+      </div>
+      {!loadError && !filtered.length && <p className="text-sm text-aura-muted">No matching dishes</p>}
       {viewMode === 'grid' ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -387,6 +410,12 @@ export const MenuManagementView: React.FC = () => {
                   </p>
                 </div>
 
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className={p.is_available === false ? 'badge-neutral' : 'text-xs font-semibold text-aura-emerald'}>
+                    {p.is_available === false ? 'Unavailable' : 'Available'}
+                  </span>
+                  {availabilityButton(p)}
+                </div>
                 {/* Pricing & Quick Edit footer */}
                 <div className="mt-4 pt-3 border-t border-aura-border flex items-center justify-between">
                   <div>
@@ -419,7 +448,7 @@ export const MenuManagementView: React.FC = () => {
 
           <div className="glass-card rounded-xl border border-aura-border overflow-hidden">
             <Pagination
-              currentPage={currentPage}
+              currentPage={safePage}
               totalItems={filtered.length}
               pageSize={pageSize}
               onPageChange={setCurrentPage}
@@ -483,6 +512,7 @@ export const MenuManagementView: React.FC = () => {
                       <td className="p-3.5 font-mono text-aura-muted">{currency}{p.cost_price || Math.round(p.base_price * 0.3)}</td>
                       <td className="p-3.5 font-mono font-bold text-emerald-600 dark:text-emerald-400">{margin}%</td>
                       <td className="p-3.5 text-right space-x-1">
+                        {availabilityButton(p)}
                         <button
                           onClick={() => handleOpenEdit(p)}
                           className="p-1.5 rounded-lg border border-aura-border text-aura-muted hover:text-aura-text hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
@@ -506,7 +536,7 @@ export const MenuManagementView: React.FC = () => {
           </div>
 
           <Pagination
-            currentPage={currentPage}
+            currentPage={safePage}
             totalItems={filtered.length}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
@@ -961,7 +991,7 @@ export const MenuManagementView: React.FC = () => {
                     className="rounded border-zinc-300 w-4 h-4 cursor-pointer"
                   />
                   <label htmlFor="editAvailableCheck" className="text-aura-text font-bold cursor-pointer">
-                    Available in POS
+                    Available for ordering
                   </label>
                 </div>
               </div>

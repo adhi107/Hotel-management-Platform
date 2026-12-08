@@ -12,7 +12,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ isOpen, onCl
   const [messages, setMessages] = useState<Array<{ role: 'user' | 'ai'; text: string; insights?: string[]; actions?: string[] }>>([
     {
       role: 'ai',
-      text: 'Hello! I am your AURA Restaurant Operations AI Copilot. Ask me anything about your daily sales velocity, dish gross margins, inventory safety stocks, or menu optimizations.',
+      text: 'Hello! I am your Hotel Management AI Copilot. Ask me about today’s sales, ingredient levels, or menu costs.',
       insights: [
         'Today’s revenue pace is tracking 14.2% higher than yesterday.',
         'Cold-pressed juices and craft coffees have the highest gross margins.'
@@ -52,7 +52,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ isOpen, onCl
     } catch (err) {
       setMessages(prev => [
         ...prev,
-        { role: 'ai', text: 'Sorry, I encountered an issue analyzing your telemetry data. Please try again.' }
+        { role: 'ai', text: 'I couldn’t load your business data. Try again.' }
       ]);
     } finally {
       setIsLoading(false);
@@ -75,7 +75,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ isOpen, onCl
                   Tenant Grounded
                 </span>
               </h3>
-              <p className="text-[11px] text-aura-muted">Real-time analytical insights from your restaurant telemetry</p>
+              <p className="text-[11px] text-aura-muted">Ask about your sales, stock, and menu.</p>
             </div>
           </div>
           <button onClick={onClose} className="text-aura-muted hover:text-white p-1">
@@ -94,7 +94,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ isOpen, onCl
               )}
               <div className={`max-w-[85%] rounded-2xl p-4 text-xs space-y-2.5 ${
                 m.role === 'user' 
-                  ? 'bg-aura-blue text-white rounded-tr-none' 
+                  ? 'bg-aura-action text-white rounded-tr-none'
                   : 'bg-aura-dark/80 border border-aura-border text-aura-text rounded-tl-none'
               }`}>
                 <p className="leading-relaxed">{m.text}</p>
@@ -137,7 +137,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ isOpen, onCl
                 <Bot className="w-4 h-4" />
               </div>
               <div className="p-3 rounded-xl bg-aura-dark border border-aura-border text-xs text-aura-muted animate-pulse">
-                Analyzing restaurant telemetry and operational records...
+                Checking your business data…
               </div>
             </div>
           )}

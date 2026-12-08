@@ -82,7 +82,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                     haptic('selection');
                     onClose();
                   }}
-                  className="p-1.5 rounded-full text-aura-text-muted hover:text-white hover:bg-aura-surface transition-colors"
+                  className="p-1.5 rounded-full text-aura-text-muted hover:text-white hover:bg-aura-card transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>

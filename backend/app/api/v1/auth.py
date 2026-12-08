@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends
 from app.schemas.auth import LoginRequest, RegisterRequest, RefreshTokenRequest, TokenResponse
 from app.schemas.common import APIResponse
 from app.services.auth_service import AuthService
@@ -24,4 +24,5 @@ async def refresh_tokens(req: RefreshTokenRequest):
 
 @router.get("/me", response_model=APIResponse[dict])
 async def get_me(current_user: dict = Depends(get_current_user)):
-    return APIResponse(data=current_user, message="User profile retrieved")
+    profile = await auth_service.get_profile(current_user)
+    return APIResponse(data=profile, message="User profile retrieved")

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import api from '../services/api';
-import { User, Tenant, Branch, UiMode, BusinessType } from '../types';
+import api, { getApiAccessToken, setApiBranch, setApiSession } from '../services/api';
+import { User, Tenant, Branch, UiMode, BusinessType, WhiteLabelConfig, BillTemplate } from '../types';
 
 export type ThemeMode = 'bw' | 'dualtone' | 'dark';
 
@@ -15,14 +15,14 @@ interface AuthState {
   error: string | null;
   
   // Actions
-  login: (email: string, pass: string) => Promise<boolean>;
-  impersonateTenant: (user: User, tenant: Tenant) => void;
+  login: (identifier: string, password: string) => Promise<boolean>;
   logout: () => void;
   setUiMode: (mode: UiMode) => void;
   setThemeMode: (mode: ThemeMode) => void;
   setActiveBranch: (branchId: string) => void;
-  applyBusinessTemplate: (templateName: string) => Promise<void>;
-  updateBusinessProfile: (businessType: BusinessType, size: string, uiMode: UiMode, features?: Record<string, boolean>) => Promise<void>;
+  applyBusinessTemplate: (templateName: string) => Promise<boolean>;
+  updateBusinessProfile: (businessType: BusinessType, size: string, uiMode: UiMode, features?: Record<string, boolean>, config?: Pick<WhiteLabelConfig, 'restaurant_name' | 'tax_percent'>) => Promise<boolean>;
+  saveBillTemplate: (template: BillTemplate) => Promise<void>;
   loadSession: () => Promise<void>;
 }
 
@@ -36,21 +36,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: false,
   error: null,
 
-  login: async (email: string, password: string) => {
+  login: async (identifier: string, password: string) => {
     set({ isLoading: true, error: null });
     try {
-      const res = await api.post('/auth/login', { email, password });
+      const loginId = identifier.trim();
+      const credentials = loginId.includes('@') ? { email: loginId } : { username: loginId };
+      const res = await api.post('/auth/login', { ...credentials, password });
       const data = res.data.data;
       
-      localStorage.setItem('aura_access_token', data.access_token);
-      localStorage.setItem('aura_refresh_token', data.refresh_token);
+      setApiSession(data.access_token, data.refresh_token);
       
-      const activeBranch = data.branches?.[0]?.id || data.user?.branch_id || null;
-      if (activeBranch) {
-        localStorage.setItem('aura_branch_id', activeBranch);
-      }
+      const availableBranches: Branch[] = data.user.role === 'super_admin' ? [] : data.branches || [];
+      const activeBranch = availableBranches.find((branch) => branch.id === data.user.branch_id)?.id
+        ?? availableBranches[0]?.id ?? null;
+      setApiBranch(activeBranch);
       if (data.tenant?.id) {
         localStorage.setItem('aura_tenant_id', data.tenant.id);
+      } else {
+        localStorage.removeItem('aura_tenant_id');
       }
       const tenantUiMode = (data.tenant?.ui_mode as UiMode) || 'standard';
       localStorage.setItem('aura_ui_mode', tenantUiMode);
@@ -58,37 +61,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({
         user: data.user,
         tenant: data.tenant,
-        branches: data.branches || [],
+        branches: availableBranches,
         activeBranchId: activeBranch,
         uiMode: tenantUiMode,
         isLoading: false
       });
       return true;
     } catch (err: any) {
-      set({ 
-        isLoading: false, 
-        error: err.response?.data?.error?.message || 'Invalid credentials' 
-      });
+      const response = err.response;
+      const error = !response || response.status >= 500
+        ? 'The sign-in service is unavailable. Try again in a moment.'
+        : response.data?.detail?.message || response.data?.error?.message || 'Enter a valid username or email and password.';
+      set({ isLoading: false, error });
       return false;
     }
   },
 
-  impersonateTenant: (user: User, tenant: Tenant) => {
-    localStorage.setItem('aura_tenant_id', tenant.id);
-    localStorage.setItem('aura_ui_mode', tenant.ui_mode || 'standard');
-    set({
-      user,
-      tenant,
-      branches: [{ id: 'br-01', name: 'Main Branch', code: 'MAIN', address: 'Main Location', city: 'Hyderabad', phone: '9999999999', table_count: 12 }],
-      activeBranchId: 'br-01',
-      uiMode: tenant.ui_mode || 'standard',
-    });
-  },
-
   logout: () => {
-    localStorage.removeItem('aura_access_token');
-    localStorage.removeItem('aura_refresh_token');
-    localStorage.removeItem('aura_branch_id');
+    setApiSession(null, null);
+    setApiBranch(null);
     localStorage.removeItem('aura_tenant_id');
     set({ user: null, tenant: null, branches: [], activeBranchId: null });
   },
@@ -107,53 +98,85 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setActiveBranch: (branchId: string) => {
-    localStorage.setItem('aura_branch_id', branchId);
+    if (!get().branches.some((branch) => branch.id === branchId)) return;
+    setApiBranch(branchId);
     set({ activeBranchId: branchId });
   },
 
   applyBusinessTemplate: async (templateName: string) => {
+    const user = get().user;
     try {
       const res = await api.post(`/tenants/apply-template/${encodeURIComponent(templateName)}`);
       const updatedTenant = res.data.data;
+      if (get().user?.id !== user?.id || updatedTenant.id !== user?.tenant_id) return false;
       const newMode = (updatedTenant.ui_mode as UiMode) || 'standard';
       localStorage.setItem('aura_ui_mode', newMode);
       set({ tenant: updatedTenant, uiMode: newMode });
+      return true;
     } catch (err) {
       console.error('Failed to apply template:', err);
+      return false;
     }
   },
 
-  updateBusinessProfile: async (businessType: BusinessType, size: string, uiMode: UiMode, features?: Record<string, boolean>) => {
+  updateBusinessProfile: async (businessType: BusinessType, size: string, uiMode: UiMode, features, config) => {
+    const user = get().user;
     try {
+      const existingConfig = get().tenant?.config;
       const res = await api.put('/tenants/profile', {
         business_type: businessType,
         business_size: size,
         ui_mode: uiMode,
-        features: features
+        features,
+        config: config ? { ...existingConfig, ...config } : undefined,
       });
       const updatedTenant = res.data.data;
+      if (get().user?.id !== user?.id || updatedTenant.id !== user?.tenant_id) return false;
       localStorage.setItem('aura_ui_mode', uiMode);
       set({ tenant: updatedTenant, uiMode: uiMode });
+      return true;
     } catch (err) {
       console.error('Failed to update business profile:', err);
+      return false;
     }
   },
 
+  saveBillTemplate: async template => {
+    const user = get().user;
+    const response = await api.put('/pos/bill-template', template);
+    set(state => state.tenant && state.user?.id === user?.id && state.tenant.id === user?.tenant_id
+      ? { tenant: { ...state.tenant, bill_template: response.data.data } } : state);
+  },
+
   loadSession: async () => {
-    const token = localStorage.getItem('aura_access_token');
+    const token = getApiAccessToken();
     if (!token) return;
     try {
       const meRes = await api.get('/auth/me');
+      const sessionUser = meRes.data.data;
+      if (sessionUser.role === 'super_admin') {
+        set({ user: sessionUser, tenant: null, branches: [], activeBranchId: null });
+        return;
+      }
       const profileRes = await api.get('/tenants/profile');
       const branchRes = await api.get('/tenants/branches');
       
       const tData = profileRes.data.data;
-      const bData = branchRes.data.data || [];
-      const storedBranch = localStorage.getItem('aura_branch_id') || bData[0]?.id || null;
-      const mode = (localStorage.getItem('aura_ui_mode') as UiMode) || tData?.ui_mode || 'standard';
+      if (!tData || tData.id !== sessionUser.tenant_id) {
+        get().logout();
+        return;
+      }
+      const bData: Branch[] = branchRes.data.data || [];
+      const previousBranch = localStorage.getItem('aura_tenant_id') === tData.id
+        ? localStorage.getItem('aura_branch_id') : null;
+      const storedBranch = bData.find((branch) => branch.id === previousBranch)?.id
+        ?? bData.find((branch) => branch.id === sessionUser.branch_id)?.id ?? bData[0]?.id ?? null;
+      const mode = tData.ui_mode || 'standard';
+      setApiBranch(storedBranch);
+      localStorage.setItem('aura_tenant_id', tData.id);
 
       set({
-        user: meRes.data.data,
+        user: sessionUser,
         tenant: tData,
         branches: bData,
         activeBranchId: storedBranch,

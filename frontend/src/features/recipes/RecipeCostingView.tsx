@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Layers, DollarSign, Percent, TrendingUp, AlertCircle, ChefHat, Sparkles, ArrowUpRight, Plus, Search } from 'lucide-react';
+import { getCurrencySymbol } from '../../utils/currency';
+import { Layers, Percent, TrendingUp, AlertCircle, ChefHat, Sparkles, ArrowUpRight, Plus, Search } from 'lucide-react';
 import api from '../../services/api';
 import { Recipe, Product, Ingredient } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
@@ -24,7 +25,7 @@ export const RecipeCostingView: React.FC<RecipeCostingViewProps> = ({ onNavigate
       try {
         const [rRes, pRes, iRes] = await Promise.all([
           api.get('/recipes'),
-          api.get('/menu/products'),
+          api.get('/menu/products', { params: { include_unavailable: true } }),
           api.get('/inventory/ingredients')
         ]);
         setRecipes(rRes.data.data || []);
@@ -37,7 +38,7 @@ export const RecipeCostingView: React.FC<RecipeCostingViewProps> = ({ onNavigate
     fetchData();
   }, []);
 
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   const filteredProducts = products.filter(p => 
     p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -52,15 +53,15 @@ export const RecipeCostingView: React.FC<RecipeCostingViewProps> = ({ onNavigate
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-aura-border">
         <div>
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-aura-accentLight text-aura-accent flex items-center justify-center">
               <Layers className="w-5 h-5" />
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-extrabold text-aura-text tracking-tight">
-                Recipe & Food Costing Engine
+                Recipes & costs
               </h1>
               <p className="text-xs text-aura-muted mt-0.5">
-                Automated dish ingredient breakdown, Food Cost %, Gross Margin %, and portion variance analysis.
+                See what goes into each dish and what it costs to make.
               </p>
             </div>
           </div>
@@ -71,14 +72,14 @@ export const RecipeCostingView: React.FC<RecipeCostingViewProps> = ({ onNavigate
             onClick={() => onNavigate && onNavigate('inventory')}
             className="btn-secondary text-xs"
           >
-            <span>Live Stock Inventory →</span>
+            <span>View inventory</span>
           </button>
           <button
             onClick={() => onNavigate && onNavigate('menu')}
             className="btn-primary text-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Manage Menu Dishes</span>
+            <span>Edit menu</span>
           </button>
         </div>
       </div>

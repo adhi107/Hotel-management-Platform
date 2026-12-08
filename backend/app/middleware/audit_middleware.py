@@ -22,9 +22,14 @@ class AuditMiddleware(BaseHTTPMiddleware):
         if request.method in ["POST", "PUT", "PATCH", "DELETE"] and request.url.path.startswith("/api/v1/"):
             try:
                 user = TenantContext.get_current_user()
-                tenant_id = TenantContext.get_tenant_id()
-                org_id = TenantContext.get_org_id()
-                branch_id = TenantContext.get_branch_id()
+                guest_scope = getattr(request.state, "guest_audit_scope", None)
+                if guest_scope:
+                    tenant_id, org_id, branch_id = guest_scope
+                    user = None
+                else:
+                    tenant_id = TenantContext.get_tenant_id()
+                    org_id = TenantContext.get_org_id()
+                    branch_id = getattr(request.state, "audit_branch_id", TenantContext.get_branch_id())
                 
                 audit_record = {
                     "tenant_id": tenant_id,

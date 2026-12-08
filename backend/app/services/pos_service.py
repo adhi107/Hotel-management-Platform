@@ -1,15 +1,36 @@
 import uuid
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from app.core.database import get_collection
 from app.core.tenant_context import TenantContext
-from app.core.exceptions import NotFoundException, BadRequestException
-from app.schemas.pos import QuickSaleRequest, CreateOrderRequest, ProcessPaymentRequest
+from app.core.exceptions import AppException, NotFoundException, BadRequestException
+from app.schemas.pos import BillCharges, BillTemplate, QuickSaleRequest, CreateOrderRequest, ProcessPaymentRequest
 from app.websocket.manager import ws_manager
 from app.services.inventory_service import InventoryService
 import logging
 
 logger = logging.getLogger("aura.pos")
+
+
+def bill_total(subtotal: float, tax: float, discount: float, charges: list[dict]) -> float:
+    return max(0.0, round(subtotal + tax - discount + sum(charge["amount"] for charge in charges), 2))
+
+
+def bill_tax(subtotal: float, tax_percent: float) -> float:
+    precision = Decimal("0.01")
+    amount = Decimal(str(subtotal)).quantize(precision, rounding=ROUND_HALF_UP)
+    tax = amount * Decimal(str(tax_percent)) / 100
+    return float(tax.quantize(precision, rounding=ROUND_HALF_UP))
+
+
+def can_edit_bill(order: dict) -> bool:
+    return (
+        not order.get("payments")
+        and order.get("payment_status") not in {"paid", "partially_paid", "refunded"}
+        and order.get("status") not in {"completed", "cancelled", "refunded", "voided"}
+    )
+
 
 class PosService:
     def __init__(self):
@@ -22,10 +43,32 @@ class PosService:
         self.khata_col = get_collection("customer_khata")
         self.customers_col = get_collection("customers")
 
+    async def check_menu_availability(self, tenant_id: str, items) -> None:
+        names = {item.product_id: item.product_name for item in items if item.product_id}
+        if not names:
+            return
+        available = {
+            product["id"] async for product in self.products_col.find({
+                "tenant_id": tenant_id, "id": {"$in": list(names)}, "is_available": {"$ne": False},
+                "is_active": {"$ne": False}, "is_deleted": {"$ne": True},
+            }, {"_id": 0, "id": 1})
+        }
+        missing = [name for product_id, name in names.items() if product_id not in available]
+        if missing:
+            raise AppException(409, "ITEM_UNAVAILABLE", f"{missing[0]} is no longer available. Update the order and try again.")
+
+    async def check_customer(self, tenant_id: str, customer_id: str | None) -> None:
+        if customer_id and not await self.customers_col.find_one({
+            "id": customer_id, "tenant_id": tenant_id, "is_deleted": {"$ne": True},
+        }):
+            raise NotFoundException("Customer", customer_id)
+
     async def quick_sale(self, req: QuickSaleRequest) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
         user = TenantContext.get_current_user()
+        await self.check_menu_availability(tenant_id, req.items)
+        await self.check_customer(tenant_id, req.customer_id)
 
         order_id = str(uuid.uuid4())
         short_num = f"QS-{datetime.now().strftime('%H%M%S')}"
@@ -48,8 +91,9 @@ class PosService:
         # Calculate tax from tenant settings
         tenant = await self.tenants_col.find_one({"id": tenant_id})
         tax_pct = tenant.get("config", {}).get("tax_percent", 0.0) if tenant else 0.0
-        tax_amount = round((subtotal * tax_pct) / 100.0, 2)
-        grand_total = max(0.0, round(subtotal + tax_amount - req.discount_amount, 2))
+        tax_amount = bill_tax(subtotal, tax_pct)
+        charges = ((tenant or {}).get("bill_template") or {}).get("charges", [])
+        grand_total = bill_total(subtotal, tax_amount, req.discount_amount, charges)
 
         payment_entry = {
             "method": req.payment_method,
@@ -74,6 +118,8 @@ class PosService:
             "items": items_doc,
             "subtotal": subtotal,
             "tax_amount": tax_amount,
+            "tax_percent": tax_pct,
+            "charges": charges,
             "discount_amount": req.discount_amount,
             "grand_total": grand_total,
             "status": "completed",
@@ -103,7 +149,7 @@ class PosService:
                 entries = khata_rec.get("entries", [])
                 entries.append(khata_entry)
                 await self.khata_col.update_one(
-                    {"id": khata_rec["id"]},
+                    {"id": khata_rec["id"], "tenant_id": tenant_id},
                     {"$set": {"current_balance": new_bal, "total_credit": new_cred, "entries": entries}}
                 )
             else:
@@ -141,30 +187,18 @@ class PosService:
 
         return order_doc
 
-    async def create_order(self, req: CreateOrderRequest) -> Dict[str, Any]:
+    async def create_order(
+        self, req: CreateOrderRequest, *, guest_order_id: Optional[str] = None, guest_count: Optional[int] = None,
+    ) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
         user = TenantContext.get_current_user()
 
-        order_id = str(uuid.uuid4())
-        short_num = f"ORD-{datetime.now().strftime('%H%M%S')}"
-
-        # Fetch table details if table_id is given
-        table_number = req.table_number
-        if req.table_id:
-            tbl = await self.tables_col.find_one({"id": req.table_id})
-            if tbl:
-                table_number = tbl.get("table_number") or req.table_number
-                # Update table status to occupied
-                await self.tables_col.update_one(
-                    {"id": req.table_id},
-                    {"$set": {"status": "occupied", "current_order_id": order_id}}
-                )
-                if branch_id:
-                    await ws_manager.broadcast_to_channel(f"branch:{branch_id}:tables", {
-                        "event": "TABLE_UPDATED",
-                        "data": {"id": req.table_id, "status": "occupied", "table_number": table_number}
-                    })
+        order_id = guest_order_id or str(uuid.uuid4())
+        short_num = f"WEB-{order_id[:8].upper()}" if guest_order_id else f"ORD-{datetime.now().strftime('%H%M%S')}"
+        pending_approval = bool(guest_order_id and req.order_type == "takeaway")
+        await self.check_menu_availability(tenant_id, req.items)
+        await self.check_customer(tenant_id, req.customer_id)
 
         subtotal = 0.0
         items_doc = []
@@ -181,8 +215,32 @@ class PosService:
 
         tenant = await self.tenants_col.find_one({"id": tenant_id})
         tax_pct = tenant.get("config", {}).get("tax_percent", 5.0) if tenant else 5.0
-        tax_amount = round((subtotal * tax_pct) / 100.0, 2)
-        grand_total = max(0.0, round(subtotal + tax_amount - req.discount_amount, 2))
+        tax_amount = bill_tax(subtotal, tax_pct)
+        charges = ((tenant or {}).get("bill_template") or {}).get("charges", [])
+        grand_total = bill_total(subtotal, tax_amount, req.discount_amount, charges)
+        if req.expected_total is not None and round(req.expected_total, 2) != grand_total:
+            raise AppException(409, "BILL_TOTAL_CHANGED", "The bill total changed. Review the new total and try again.")
+
+        table_number = req.table_number
+        if req.table_id and not guest_order_id:
+            table_scope = {"id": req.table_id, "tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+            if branch_id:
+                table_scope["branch_id"] = branch_id
+            tbl = await self.tables_col.find_one(table_scope)
+            if not tbl:
+                raise NotFoundException("Table", req.table_id)
+            table_number = tbl.get("table_number") or req.table_number
+            claimed = await self.tables_col.update_one(
+                {**table_scope, "guest_reservation_id": None},
+                {"$set": {"status": "occupied", "current_order_id": order_id}}
+            )
+            if not claimed.matched_count:
+                raise AppException(409, "TABLE_RESERVED", "This table already has a guest booking.")
+            if branch_id:
+                await ws_manager.broadcast_to_channel(f"branch:{branch_id}:tables", {
+                    "event": "TABLE_UPDATED",
+                    "data": {"id": req.table_id, "status": "occupied", "table_number": table_number}
+                })
 
         # Check if payments were supplied with creation
         payment_entries = []
@@ -213,10 +271,12 @@ class PosService:
             "items": items_doc,
             "subtotal": subtotal,
             "tax_amount": tax_amount,
+            "tax_percent": tax_pct,
+            "charges": charges,
             "discount_amount": req.discount_amount,
             "discount_reason": req.discount_reason,
             "grand_total": grand_total,
-            "status": "completed" if is_paid else "confirmed", # confirmed -> sent to kitchen
+            "status": "pending_approval" if pending_approval else ("completed" if is_paid else "confirmed"),
             "payment_status": "paid" if is_paid else ("partially_paid" if total_paid > 0 else "pending"),
             "payments": payment_entries,
             "notes": req.notes,
@@ -226,20 +286,71 @@ class PosService:
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "completed_at": datetime.now(timezone.utc).isoformat() if is_paid else None
         }
-        await self.orders_col.insert_one(order_doc)
+        if guest_order_id:
+            order_doc["source"] = "guest_booking"
+            if guest_count is not None:
+                order_doc["guests"] = guest_count
+            reservation = None
+            if req.table_id and guest_count is not None:
+                scope = {"id": req.table_id, "tenant_id": tenant_id, "branch_id": branch_id}
+                claimed = await self.tables_col.update_one({
+                    **scope, "status": "available", "current_order_id": None,
+                    "guest_reservation_id": None, "capacity": {"$gte": guest_count},
+                    "is_active": {"$ne": False}, "is_deleted": {"$ne": True},
+                }, {"$set": {"status": "reserved", "current_order_id": order_id, "guest_reservation_id": order_id}})
+                if not claimed.matched_count:
+                    retry = await self.orders_col.find_one({"_id": order_id, "tenant_id": tenant_id, "branch_id": branch_id})
+                    if retry:
+                        return retry
+                    raise AppException(409, "TABLE_UNAVAILABLE", "That table is no longer free or is too small. Choose another table.")
+                reservation = {**scope, "guest_reservation_id": order_id}
 
-        # Automatically deduct recipe inventory in real-time
+            try:
+                result = await self.orders_col.update_one(
+                    {"_id": order_id, "tenant_id": tenant_id, "branch_id": branch_id}, {"$setOnInsert": order_doc}, upsert=True,
+                )
+            except Exception:
+                existing = await self.orders_col.find_one({"_id": order_id, "tenant_id": tenant_id, "branch_id": branch_id})
+                if not existing:
+                    if reservation:
+                        await self.release_guest_table(reservation)
+                    raise
+            else:
+                existing = None if result.upserted_id else await self.orders_col.find_one({"_id": order_id, "tenant_id": tenant_id, "branch_id": branch_id})
+
+            if existing:
+                if reservation and existing.get("table_id") != req.table_id:
+                    await self.release_guest_table(reservation)
+                return existing
+            if reservation and branch_id:
+                await ws_manager.broadcast_to_channel(f"branch:{branch_id}:tables", {
+                    "event": "TABLE_UPDATED",
+                    "data": {"id": req.table_id, "status": "reserved", "table_number": table_number},
+                })
+        else:
+            await self.orders_col.insert_one(order_doc)
+
+        if pending_approval:
+            await ws_manager.broadcast_to_channel(f"branch:{branch_id}:pos", {"event": "ORDER_CREATED", "data": order_doc})
+        else:
+            await self.dispatch_order(order_doc)
+        return order_doc
+
+    async def release_guest_table(self, reservation: dict) -> None:
+        await self.tables_col.update_one(reservation, {"$set": {
+            "status": "available", "current_order_id": None, "guest_reservation_id": None,
+        }})
+
+    async def dispatch_order(self, order_doc: Dict[str, Any]) -> None:
         try:
             await InventoryService().deduct_order_inventory(order_doc)
         except Exception as e:
-            logger.warning(f"Automatic inventory deduction failed for order {order_id}: {e}")
+            logger.warning("Automatic inventory deduction failed for order %s: %s", order_doc["id"], e)
 
-        # Broadcast to POS & KDS
+        branch_id = order_doc.get("branch_id")
         if branch_id:
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:pos", {"event": "ORDER_CREATED", "data": order_doc})
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:kds", {"event": "KDS_TICKET_NEW", "data": order_doc})
-
-        return order_doc
 
     async def process_payment(self, order_id: str, req: ProcessPaymentRequest) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
@@ -248,7 +359,6 @@ class PosService:
         if not order:
             raise NotFoundException("Order", order_id)
 
-        total_paid = sum(p.amount for p in req.payments)
         payment_entries = [p.model_dump() for p in req.payments]
         for p in payment_entries:
             p["created_at"] = datetime.now(timezone.utc).isoformat()
@@ -258,6 +368,9 @@ class PosService:
         existing_payments = order.get("payments", [])
         combined_payments = existing_payments + payment_entries
         total_collected = sum(p.get("amount", 0.0) for p in combined_payments)
+
+        if order.get("status") == "pending_approval":
+            raise BadRequestException("This parcel is still awaiting owner approval.")
 
         new_payment_status = "paid" if total_collected >= order.get("grand_total", 0.0) else "partially_paid"
         new_order_status = "completed" if new_payment_status == "paid" else order.get("status")
@@ -270,26 +383,115 @@ class PosService:
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "completed_at": datetime.now(timezone.utc).isoformat() if new_payment_status == "paid" else None
         }
-        await self.orders_col.update_one({"id": order_id}, {"$set": update_data})
+        updated = await self.orders_col.update_one(
+            {"id": order_id, "tenant_id": tenant_id, "updated_at": order.get("updated_at")},
+            {"$set": update_data},
+        )
+        if not updated.matched_count:
+            raise AppException(409, "ORDER_CHANGED", "The order changed. Refresh the bill before recording payment.")
 
         # Free up table if dine_in
-        if new_payment_status == "paid" and order.get("table_id"):
-            await self.tables_col.update_one(
-                {"id": order["table_id"]},
+        if new_payment_status == "paid" and order.get("table_id") and order.get("source") != "guest_booking":
+            released = await self.tables_col.update_one(
+                {"id": order["table_id"], "tenant_id": tenant_id, "current_order_id": order_id},
                 {"$set": {"status": "available", "current_order_id": None}}
             )
-            if branch_id:
+            if branch_id and released.matched_count:
                 await ws_manager.broadcast_to_channel(f"branch:{branch_id}:tables", {
                     "event": "TABLE_UPDATED",
                     "data": {"id": order["table_id"], "status": "available"}
                 })
 
-        updated_order = await self.orders_col.find_one({"id": order_id})
+        updated_order = await self.orders_col.find_one({"id": order_id, "tenant_id": tenant_id})
 
         if branch_id:
             await ws_manager.broadcast_to_channel(f"branch:{branch_id}:pos", {"event": "PAYMENT_COMPLETED", "data": updated_order})
 
         return updated_order
+
+    async def get_order_bill(self, order_id: str) -> Dict[str, Any]:
+        query = {"id": order_id, "tenant_id": TenantContext.get_tenant_id(), "is_deleted": {"$ne": True}}
+        if branch_id := TenantContext.get_branch_id():
+            query["branch_id"] = branch_id
+        order = await self.orders_col.find_one(query)
+        if not order:
+            raise NotFoundException("Order", order_id)
+        return await self.build_order_bill(order)
+
+    async def save_bill_template(self, template: BillTemplate) -> dict:
+        data = template.model_dump()
+        result = await self.tenants_col.update_one(
+            {"id": TenantContext.get_tenant_id()}, {"$set": {"bill_template": data}},
+        )
+        if not result.matched_count:
+            raise NotFoundException("Business")
+        return data
+
+    async def update_bill_charges(self, order_id: str, details: BillCharges) -> dict:
+        query = {"id": order_id, "tenant_id": TenantContext.get_tenant_id(), "is_deleted": {"$ne": True}}
+        order = await self.orders_col.find_one(query)
+        if not order:
+            raise NotFoundException("Order", order_id)
+        if not can_edit_bill(order):
+            raise AppException(409, "BILL_LOCKED", "Charges can only be edited before payment.")
+        charges = details.model_dump()["charges"]
+        updated = {
+            "charges": charges,
+            "grand_total": bill_total(
+                order.get("subtotal", 0), order.get("tax_amount", 0), order.get("discount_amount") or 0, charges,
+            ),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        result = await self.orders_col.update_one(
+            {**query, "updated_at": order.get("updated_at")}, {"$set": updated},
+        )
+        if not result.matched_count:
+            raise AppException(409, "ORDER_CHANGED", "The order changed. Reopen the bill and try again.")
+        return await self.build_order_bill({**order, **updated})
+
+    async def build_order_bill(self, order: Dict[str, Any]) -> Dict[str, Any]:
+        tenant_id = order["tenant_id"]
+        tenant = await self.tenants_col.find_one({"id": tenant_id})
+        branch = await get_collection("branches").find_one({"tenant_id": tenant_id, "id": order.get("branch_id")})
+        config = (tenant or {}).get("config") or {}
+        paid = round(sum(item.get("amount") or 0 for item in order.get("payments") or []), 2)
+        status = order.get("status") or "unknown"
+        subtotal = order.get("subtotal") or 0
+        tax = order.get("tax_amount") or 0
+        tax_percent = order.get("tax_percent")
+        if tax_percent is None and subtotal:
+            # Older orders kept the amount and subtotal, but lacked the separate rate.
+            tax_percent = round(tax / subtotal * 100, 2)
+        return {
+            "id": order["id"],
+            "restaurant": config.get("restaurant_name") or (tenant or {}).get("name") or "Hotel Management",
+            "branch": branch.get("name") if branch else None,
+            "branch_address": branch.get("address") if branch else None,
+            "currency": config.get("currency_symbol", "₹"),
+            "number": order["order_number"],
+            "order_type": order.get("order_type"),
+            "table_number": order.get("table_number"),
+            "customer_name": order.get("customer_name"),
+            "pickup_name": order.get("customer_name") if order.get("order_type") == "takeaway" else None,
+            "created_at": order.get("created_at"),
+            "approved_at": order.get("approved_at"),
+            "status": status,
+            "printable": status != "pending_approval",
+            "charges_editable": can_edit_bill(order),
+            "paper_size": ((tenant or {}).get("bill_template") or {}).get("paper_size", "a4"),
+            "items": [{
+                "name": item.get("product_name") or "Item", "quantity": item.get("quantity", 0),
+                "unit_price": item.get("unit_price", 0), "total": item.get("total_price", 0),
+            } for item in order.get("items") or []],
+            "subtotal": subtotal,
+            "tax": tax,
+            "tax_percent": tax_percent,
+            "charges": order.get("charges") or [],
+            "discount": order.get("discount_amount") or 0,
+            "total": order.get("grand_total", 0),
+            "paid": paid,
+            "payment_status": order.get("payment_status") or "pending",
+        }
 
     async def get_orders(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         tenant_id = TenantContext.get_tenant_id()

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   LayoutGrid, 
   Users, 
@@ -42,10 +42,13 @@ const SECTIONS = [
 ];
 
 export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
-  const { tenant } = useAuthStore();
+  const { tenant, branches, activeBranchId, setActiveBranch } = useAuthStore();
   const [tables, setTables] = useState<TableItem[]>([]);
   const [selectedTable, setSelectedTable] = useState<TableItem | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [diningAreas, setDiningAreas] = useState<string[]>([]);
+  const floorRequest = useRef(0);
   const [selectedSection, setSelectedSection] = useState('All Sections');
   const [searchQuery, setSearchQuery] = useState('');
   const [floorPage, setFloorPage] = useState(1);
@@ -64,28 +67,51 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
   const [formStatus, setFormStatus] = useState<'available' | 'occupied' | 'billing' | 'reserved' | 'cleaning'>('available');
   const [isSaving, setIsSaving] = useState(false);
 
-  const fetchFloorPlan = async () => {
+  const fetchFloorPlan = async (signal?: AbortSignal) => {
+    const request = ++floorRequest.current;
     try {
-      const res = await api.get('/tables/floor-plan');
-      setTables(res.data.data?.tables || []);
-    } catch (err) {
-      console.error('Failed to load floor plan:', err);
+      const res = await api.get('/tables/floor-plan', { signal });
+      if (signal?.aborted || request !== floorRequest.current) return;
+      setTables(res.data.data.tables);
+      setDiningAreas(res.data.data.sections.map((section: { name: string }) => section.name));
+      setLoadError(false);
+    } catch {
+      if (!signal?.aborted && request === floorRequest.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && request === floorRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchFloorPlan();
-  }, []);
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError(false);
+    setTables([]);
+    setDiningAreas([]);
+    setSelectedTable(null);
+    setSelectedSection('All Sections');
+    setFloorPage(1);
+    void fetchFloorPlan(controller.signal);
+    const timer = window.setInterval(() => void fetchFloorPlan(controller.signal), 8000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeBranchId]);
+
+  const areaNames = [...new Set([...diningAreas, ...tables.map(table => table.section_name || 'Main Dining')])];
+  const sectionOptions = areaNames.length ? ['All Sections', ...areaNames] : SECTIONS;
 
   const openAddModal = () => {
-    const count = tables.length + 1;
-    const nextNum = count < 10 ? `T-0${count}` : `T-${count}`;
+    let next = 1;
+    const label = (number: number) => 'T-' + String(number).padStart(2, '0');
+    const used = new Set(tables.map(table => table.table_number));
+    while (used.has(label(next))) next++;
+    const nextNum = label(next);
     setFormTableNumber(nextNum);
     setFormCapacity(4);
     setFormShape('square');
-    setFormSection('Main Dining');
+    setFormSection(areaNames[0] || 'Main Dining');
     setFormStatus('available');
     setIsAddModalOpen(true);
   };
@@ -173,7 +199,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
       await api.patch(`/tables/${tableId}/status?status=${newStatus}`);
       fetchFloorPlan();
       if (selectedTable?.id === tableId) {
-        setSelectedTable(prev => prev ? { ...prev, status: newStatus as any } : null);
+        setSelectedTable(prev => prev && newStatus !== 'available' ? { ...prev, status: newStatus as TableItem['status'] } : null);
       }
     } catch (err) {
       console.error('Status update failed:', err);
@@ -221,29 +247,41 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-extrabold text-aura-text tracking-tight flex items-center gap-2">
-                <span>Floor Plan & Table Management</span>
+                <span>Tables</span>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-aura-text font-bold border border-aura-border">
                   {tables.length} Tables
                 </span>
               </h1>
               <p className="text-xs text-aura-muted mt-0.5">
-                Real-time dining table layout, seating allocation, quick editing and status telemetry.
+                Check which tables are free or update the dining room layout.
               </p>
             </div>
           </div>
         </div>
 
-        {/* Action Button & Live Status Legend */}
         <div className="flex items-center gap-2.5 flex-wrap">
+          {branches.length > 1 && (
+            <select aria-label="Table location" className="input-base min-h-11 max-w-64 md:hidden"
+              value={activeBranchId || ''} onChange={event => setActiveBranch(event.target.value)}>
+              {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select>
+          )}
           <button
             onClick={openAddModal}
             className="btn-primary px-4 py-2 text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95"
           >
             <Plus className="w-4 h-4" />
-            <span>Add New Table</span>
+            <span>Add table</span>
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="alert-danger flex items-center justify-between gap-2" role="alert">
+          Couldn’t load tables at this location.
+          <button type="button" className="btn-secondary" onClick={() => void fetchFloorPlan()}>Retry</button>
+        </div>
+      )}
 
       {/* KPI Counters & Legend Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 shrink-0">
@@ -289,7 +327,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
       {/* Section Filter Pills and Search */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
-          {SECTIONS.map((sec) => (
+          {sectionOptions.map((sec) => (
             <button
               key={sec}
               onClick={() => {
@@ -390,16 +428,14 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
             <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 group-hover:bg-zinc-900 group-hover:text-white dark:group-hover:bg-white dark:group-hover:text-zinc-950 flex items-center justify-center transition-all mb-2 shadow-xs">
               <Plus className="w-5 h-5" />
             </div>
-            <span className="text-xs font-extrabold">Add New Table</span>
-            <span className="text-[10px] text-aura-muted mt-0.5">Setup seating</span>
+            <span className="text-xs font-extrabold">Add table</span>
           </button>
         </div>
 
-        {filteredTables.length === 0 && (
+        {!loading && !loadError && filteredTables.length === 0 && (
           <div className="h-64 flex flex-col items-center justify-center text-center text-aura-muted">
             <LayoutGrid className="w-10 h-10 mb-2 opacity-40" />
-            <h4 className="text-sm font-bold text-aura-text">No Tables in this section</h4>
-            <p className="text-xs mt-1">Click "Add New Table" to place tables in {selectedSection}.</p>
+            <h4 className="text-sm font-bold text-aura-text">{tables.length ? 'No matching tables' : 'No tables at this location yet'}</h4>
           </div>
         )}
 
@@ -433,7 +469,8 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
                 </h3>
               </div>
               <button 
-                onClick={() => setSelectedTable(null)} 
+                onClick={() => setSelectedTable(null)}
+                aria-label="Close table details"
                 className="w-8 h-8 rounded-xl border border-aura-border flex items-center justify-center text-aura-muted hover:text-aura-text hover:bg-aura-dark cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -465,11 +502,11 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
             {/* Quick Status Selector */}
             <div>
               <label className="text-xs font-bold text-aura-text mb-2 block uppercase tracking-wider">
-                Quick Change Status
+                Set table status
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {[
-                  { id: 'available', label: 'Available', color: 'border-emerald-500 text-emerald-700 dark:text-emerald-400' },
+                  { id: 'available', label: 'Mark available', color: 'border-emerald-500 text-emerald-700 dark:text-emerald-400' },
                   { id: 'occupied', label: 'Occupied', color: 'border-amber-500 text-amber-700 dark:text-amber-400' },
                   { id: 'billing', label: 'Billing', color: 'border-blue-500 text-blue-700 dark:text-blue-400' },
                   { id: 'reserved', label: 'Reserved', color: 'border-purple-500 text-purple-700 dark:text-purple-400' },
@@ -500,7 +537,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
               className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-zinc-950 font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
             >
               <Zap className="w-4 h-4 fill-zinc-950" />
-              <span>Punch Order / Quick Sale POS</span>
+              <span>Start a sale</span>
             </button>
           </div>
 
@@ -592,7 +629,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
                   onChange={(e) => setFormSection(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl bg-aura-bg border border-aura-border text-xs font-bold text-aura-text focus:outline-none cursor-pointer"
                 >
-                  {SECTIONS.filter(s => s !== 'All Sections').map(s => (
+                  {sectionOptions.filter(s => s !== 'All Sections').map(s => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
@@ -698,7 +735,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({ onNavigate }) => {
                   onChange={(e) => setFormSection(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl bg-aura-bg border border-aura-border text-xs font-bold text-aura-text focus:outline-none cursor-pointer"
                 >
-                  {SECTIONS.filter(s => s !== 'All Sections').map(s => (
+                  {sectionOptions.filter(s => s !== 'All Sections').map(s => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>

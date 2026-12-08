@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ShieldCheck, Building2, Users, Activity, Zap, CheckCircle2, Sliders, 
-  Plus, Search, Filter, Lock, Unlock, ExternalLink, X, Check, Sparkles, 
+  Plus, Search, Filter, Lock, Unlock, X, Check, Sparkles,
   Store, ChefHat, Layers, Clock, QrCode, BookOpen, Scale, TrendingUp,
-  AlertTriangle, RefreshCw, CreditCard, Server, FileText, DollarSign,
+  AlertTriangle, RefreshCw, CreditCard, Server, FileText, IndianRupee,
   ArrowUpRight, Database, Cpu, ChevronDown, ToggleLeft, ToggleRight,
   Megaphone, Send, ShieldAlert, Download, Trash2, ArrowRight, Award,
   CheckCircle, Globe, HardDrive, Terminal, Key, Shield
@@ -45,7 +45,7 @@ interface ManagedTenant {
 }
 
 export const SuperAdminView: React.FC = () => {
-  const { user, impersonateTenant } = useAuthStore();
+  const { user } = useAuthStore();
   
   // Active Sidebar Tab
   const [activeTab, setActiveTab] = useState<SuperAdminTab>('businesses');
@@ -80,7 +80,7 @@ export const SuperAdminView: React.FC = () => {
   // Global Maintenance Mode
   const [maintenanceMode, setMaintenanceMode] = useState(false);
 
-  // Provision New Business Form State
+  // Business provisioning form state
   const [newBizName, setNewBizName] = useState('');
   const [newBizType, setNewBizType] = useState<BusinessType>('Restaurant');
   const [newOwnerName, setNewOwnerName] = useState('');
@@ -262,35 +262,6 @@ export const SuperAdminView: React.FC = () => {
     setSuccessToast(`Plan upgraded to ${newPlan} successfully`);
   };
 
-  const handleImpersonateLogin = (tenant: ManagedTenant) => {
-    setSuccessToast(`Logging in as ${tenant.owner_name} (${tenant.name})...`);
-    impersonateTenant({
-      id: `usr-${tenant.id}`,
-      full_name: tenant.owner_name,
-      email: tenant.owner_email,
-      role: 'owner',
-      tenant_id: tenant.id
-    }, {
-      id: tenant.id,
-      name: tenant.name,
-      business_type: tenant.business_type,
-      business_size: 'small',
-      ui_mode: tenant.ui_mode || 'standard',
-      plan: tenant.plan,
-      features: tenant.features as any,
-      config: {
-        restaurant_name: tenant.name,
-        currency: 'INR',
-        currency_symbol: '₹',
-        decimal_precision: 2,
-        tax_percent: 5,
-        primary_color: '#2563EB',
-        secondary_color: '#334155',
-        accent_color: '#16A34A',
-      },
-    });
-  };
-
   const handleProvisionBusiness = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBizName.trim() || !newOwnerEmail.trim()) return;
@@ -366,7 +337,7 @@ export const SuperAdminView: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full w-full bg-white text-[var(--text-primary)] font-sans select-none overflow-hidden">
+    <div className="flex flex-col lg:flex-row h-full w-full bg-aura-bg text-[var(--text-primary)] font-sans select-none overflow-hidden">
       
       {/* ── Fixed Super Admin Sidebar ───────────────────────────────────── */}
       <SuperAdminSidebar 
@@ -376,29 +347,26 @@ export const SuperAdminView: React.FC = () => {
       />
 
       {/* ── Main Workspace ──────────────────────────────────────────────── */}
-      <div className="flex-1 h-full overflow-y-auto bg-white p-4 md:p-6 space-y-6">
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto bg-aura-bg p-4 md:p-6 space-y-6">
         
         {/* Toast Notification */}
         {successToast && (
-          <div className="fixed top-16 right-6 z-50 p-3.5 px-4 rounded-xl bg-[var(--color-primary)] text-white shadow-xl flex items-center gap-2.5 text-xs font-bold animate-slide-in-up">
+          <div className="fixed top-16 right-6 z-50 p-3.5 px-4 rounded-xl bg-aura-action text-white shadow-xl flex items-center gap-2.5 text-xs font-bold animate-slide-in-up">
             <CheckCircle2 className="w-4 h-4 text-emerald-300" />
             <span>{successToast}</span>
           </div>
         )}
 
         {/* ── Top Super Admin Header & Global Actions ─────────────────────── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
+        <div className="workspace-banner flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center font-black shadow-sm">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
               <div>
-                <h1 className="text-xl md:text-2xl font-black text-[var(--text-primary)] tracking-tight flex items-center gap-2">
-                  <span>Super Admin Platform Control Center</span>
+                <h1 className="workspace-title">
+                  <span>Business administration</span>
                 </h1>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  Full multi-tenant governance, live feature controls, revenue telemetry, and system maintenance.
+                <p className="workspace-banner__description text-xs sm:text-sm mt-2">
+                  Manage businesses, subscriptions, and platform health.
                 </p>
               </div>
             </div>
@@ -407,17 +375,17 @@ export const SuperAdminView: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsProvisionModalOpen(true)}
-              className="btn-primary flex items-center gap-1.5 shadow-md"
+              className="btn-primary workspace-banner__action min-h-11"
             >
               <Plus className="w-4 h-4" />
-              <span>Provision New Business</span>
+              <span>Add business</span>
             </button>
           </div>
         </div>
 
         {/* ── Global Platform Stats Cards ─────────────────────────────────── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-4 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-1.5">
+          <div className="p-4 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[var(--text-muted)]">Active Businesses</span>
               <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
@@ -433,11 +401,11 @@ export const SuperAdminView: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-1.5">
+          <div className="p-4 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[var(--text-muted)]">Platform Monthly MRR</span>
               <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-                <DollarSign className="w-4 h-4" />
+                <IndianRupee className="w-4 h-4" />
               </div>
             </div>
             <div className="flex items-baseline gap-2">
@@ -449,7 +417,7 @@ export const SuperAdminView: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-1.5">
+          <div className="p-4 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[var(--text-muted)]">Total Orders Handled (GMV)</span>
               <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
@@ -465,7 +433,7 @@ export const SuperAdminView: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-1.5">
+          <div className="p-4 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-[var(--text-muted)]">Cluster Uptime & Latency</span>
               <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
@@ -484,7 +452,7 @@ export const SuperAdminView: React.FC = () => {
 
         {/* ── TAB 1: ALL BUSINESSES DIRECTORY ─────────────────────────────── */}
         {activeTab === 'businesses' && (
-          <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+          <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
               <div>
                 <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
@@ -551,7 +519,7 @@ export const SuperAdminView: React.FC = () => {
             {/* Directory Table */}
             <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8FAFC] border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
+                <thead className="bg-aura-dark border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
                   <tr>
                     <th className="py-3 px-4">Business Name</th>
                     <th className="py-3 px-4">Owner & Email</th>
@@ -562,9 +530,9 @@ export const SuperAdminView: React.FC = () => {
                     <th className="py-3 px-4 text-right">Quick SuperAdmin Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] bg-white">
+                <tbody className="divide-y divide-[var(--border-subtle)] bg-aura-card">
                   {paginatedTenants.map((t) => (
-                    <tr key={t.id} className="hover:bg-[#F8FAFC] transition-colors">
+                    <tr key={t.id} className="hover:bg-aura-dark transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2.5">
                           <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs shrink-0">
@@ -623,16 +591,6 @@ export const SuperAdminView: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 text-right space-x-1.5">
-                        {/* Impersonate Access Button */}
-                        <button
-                          onClick={() => handleImpersonateLogin(t)}
-                          title="Instant Portal Login"
-                          className="px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-white hover:bg-blue-700 font-bold text-[11px] transition-all cursor-pointer inline-flex items-center gap-1 shadow-xs"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Login</span>
-                        </button>
-
                         {/* Feature Controls Button */}
                         <button
                           onClick={() => {
@@ -681,11 +639,11 @@ export const SuperAdminView: React.FC = () => {
 
         {/* ── TAB 2: FEATURE SWITCHBOARD (LIVE GOVERNANCE) ────────────────── */}
         {activeTab === 'permissions' && (
-          <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+          <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
             <div className="pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-[var(--color-primary)]" />
-                <span>Live Feature Switchboard & Module Permissions</span>
+                <span>Business tools and access</span>
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Turn specific platform features ON or OFF for any restaurant with instant real-time synchronization.
@@ -694,7 +652,7 @@ export const SuperAdminView: React.FC = () => {
 
             <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8FAFC] border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
+                <thead className="bg-aura-dark border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
                   <tr>
                     <th className="py-3 px-4">Business</th>
                     <th className="py-3 px-2 text-center">Quick Sale</th>
@@ -708,9 +666,9 @@ export const SuperAdminView: React.FC = () => {
                     <th className="py-3 px-2 text-center">Multi-Branch</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] bg-white">
+                <tbody className="divide-y divide-[var(--border-subtle)] bg-aura-card">
                   {tenants.map(t => (
-                    <tr key={t.id} className="hover:bg-[#F8FAFC]">
+                    <tr key={t.id} className="hover:bg-aura-dark">
                       <td className="py-3 px-4 font-bold text-[var(--text-primary)]">
                         {t.name}
                         <span className="block text-[10px] text-[var(--text-muted)] font-normal">{t.plan} Plan</span>
@@ -740,11 +698,11 @@ export const SuperAdminView: React.FC = () => {
         {/* ── TAB 3: GLOBAL BROADCAST ANNOUNCEMENTS ───────────────────────── */}
         {activeTab === 'broadcast' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+            <div className="lg:col-span-2 p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
               <div className="pb-3 border-b border-[var(--border-subtle)]">
                 <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                   <Megaphone className="w-4 h-4 text-[var(--color-primary)]" />
-                  <span>Send Live Platform Broadcast Announcement</span>
+                  <span>Send an announcement</span>
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   Push urgent alerts, feature updates, or maintenance notices directly to all tenant cockpits.
@@ -818,19 +776,19 @@ export const SuperAdminView: React.FC = () => {
                   className="btn-primary w-full py-2.5 font-bold text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Broadcast to Live Dashboards</span>
+                  <span>Send announcement</span>
                 </button>
               </form>
             </div>
 
             {/* Broadcast History */}
-            <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-3">
+            <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-3">
               <h4 className="text-xs font-black text-[var(--text-primary)] uppercase tracking-wider">
                 Recent Broadcasts Sent
               </h4>
               <div className="space-y-2.5">
                 {broadcastsHistory.map(bc => (
-                  <div key={bc.id} className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[#F8FAFC] space-y-1">
+                  <div key={bc.id} className="p-3 rounded-xl border border-[var(--border-subtle)] bg-aura-dark space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[var(--text-primary)]">{bc.title}</span>
                       <span className="text-[10px] text-[var(--text-muted)] font-semibold">{bc.time}</span>
@@ -852,7 +810,7 @@ export const SuperAdminView: React.FC = () => {
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {/* Starter Plan */}
-              <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4 relative">
+              <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4 relative">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-black text-[var(--text-primary)]">Starter Tier</h4>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">Small Cafes</span>
@@ -870,8 +828,8 @@ export const SuperAdminView: React.FC = () => {
               </div>
 
               {/* Pro Plan */}
-              <div className="p-5 rounded-2xl bg-white border-2 border-[var(--color-primary)] shadow-md space-y-4 relative">
-                <div className="absolute -top-3 right-4 bg-[var(--color-primary)] text-white text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full shadow-xs">
+              <div className="p-5 rounded-2xl bg-aura-card border-2 border-[var(--color-primary)] shadow-md space-y-4 relative">
+                <div className="absolute -top-3 right-4 bg-aura-action text-white text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full shadow-xs">
                   Most Popular
                 </div>
                 <div className="flex items-center justify-between">
@@ -891,7 +849,7 @@ export const SuperAdminView: React.FC = () => {
               </div>
 
               {/* Enterprise Plan */}
-              <div className="p-5 rounded-2xl bg-white border border-purple-200 shadow-xs space-y-4 relative">
+              <div className="p-5 rounded-2xl bg-aura-card border border-purple-200 shadow-xs space-y-4 relative">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-black text-purple-700">Enterprise Tier</h4>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">Chains & Franchises</span>
@@ -913,11 +871,11 @@ export const SuperAdminView: React.FC = () => {
 
         {/* ── TAB 5: PLATFORM TELEMETRY & REVENUE TRENDS ───────────────────── */}
         {activeTab === 'analytics' && (
-          <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+          <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
             <div className="pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-[var(--color-primary)]" />
-                <span>Multi-Tenant Platform Revenue & Growth Curve</span>
+                <span>Platform revenue and growth</span>
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Combined Gross Merchandise Value (GMV) and SaaS subscription revenue across all hotel chains.
@@ -944,11 +902,11 @@ export const SuperAdminView: React.FC = () => {
                   <YAxis stroke="var(--text-muted)" fontSize={11} tickFormatter={v => `₹${v}`} />
                   <Tooltip
                     formatter={(v: any, name: any) => [`₹${v?.toLocaleString('en-IN')}`, name === 'gmv' ? 'Hotel GMV' : 'SaaS MRR']}
-                    contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0', borderRadius: '12px', fontSize: '12px' }}
+                    contentStyle={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)', borderRadius: '12px', fontSize: '12px' }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
                   <Area type="monotone" dataKey="gmv" name="Total Hotel Sales (GMV)" stroke="var(--color-primary)" strokeWidth={2.5} fillOpacity={1} fill="url(#gmvGrad)" />
-                  <Area type="monotone" dataKey="mrr" name="Platform Subscription MRR" stroke="#10B981" strokeWidth={2} fillOpacity={0.2} fill="#10B981" />
+                  <Area type="monotone" dataKey="mrr" name="Platform Subscription MRR" stroke="var(--color-success)" strokeWidth={2} fillOpacity={0.2} fill="var(--color-success)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -958,12 +916,12 @@ export const SuperAdminView: React.FC = () => {
         {/* ── TAB 6: SYSTEM & DB HEALTH & MAINTENANCE MODE ────────────────── */}
         {activeTab === 'system-health' && (
           <div className="space-y-6">
-            <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+            <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
                 <div>
                   <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                     <Activity className="w-4 h-4 text-emerald-600" />
-                    <span>Real-time Cluster Health & Maintenance Governance</span>
+                    <span>System health and maintenance</span>
                   </h3>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     Server nodes, database read/write latency, cache hit performance, and global maintenance lock.
@@ -990,22 +948,22 @@ export const SuperAdminView: React.FC = () => {
 
               {/* Telemetry Stats */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-1">
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[var(--border-subtle)]">
+                <div className="p-3.5 rounded-xl bg-aura-dark border border-[var(--border-subtle)]">
                   <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase">API Response Time</span>
                   <p className="text-lg font-black text-emerald-600 mt-0.5">14 ms</p>
                   <span className="text-[10px] text-[var(--text-muted)]">Optimal (p99: 32ms)</span>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[var(--border-subtle)]">
+                <div className="p-3.5 rounded-xl bg-aura-dark border border-[var(--border-subtle)]">
                   <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase">MongoDB Latency</span>
                   <p className="text-lg font-black text-emerald-600 mt-0.5">3.2 ms</p>
                   <span className="text-[10px] text-[var(--text-muted)]">ReplicaSet synced</span>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[var(--border-subtle)]">
+                <div className="p-3.5 rounded-xl bg-aura-dark border border-[var(--border-subtle)]">
                   <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase">Active WebSockets</span>
                   <p className="text-lg font-black text-blue-600 mt-0.5">8 Channels</p>
                   <span className="text-[10px] text-[var(--text-muted)]">KDS & Live Ops</span>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[var(--border-subtle)]">
+                <div className="p-3.5 rounded-xl bg-aura-dark border border-[var(--border-subtle)]">
                   <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase">Memory Allocation</span>
                   <p className="text-lg font-black text-slate-800 mt-0.5">512 MB / 2 GB</p>
                   <span className="text-[10px] text-emerald-600 font-bold">25% (Healthy)</span>
@@ -1042,11 +1000,11 @@ export const SuperAdminView: React.FC = () => {
 
         {/* ── TAB 7: SECURITY & AUDIT TRAIL ───────────────────────────────── */}
         {activeTab === 'audit-logs' && (
-          <div className="p-5 rounded-2xl bg-white border border-[var(--border-subtle)] shadow-xs space-y-4">
+          <div className="p-5 rounded-2xl bg-aura-card border border-[var(--border-subtle)] shadow-xs space-y-4">
             <div className="pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="text-sm font-black text-[var(--text-primary)] flex items-center gap-2">
                 <FileText className="w-4 h-4 text-[var(--color-primary)]" />
-                <span>Super Admin Audit Trail & Action Logs</span>
+                <span>Activity log</span>
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Cryptographically verifiable record of all administrative operations, logins, and permission changes.
@@ -1055,7 +1013,7 @@ export const SuperAdminView: React.FC = () => {
 
             <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8FAFC] border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
+                <thead className="bg-aura-dark border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-bold">
                   <tr>
                     <th className="py-3 px-4">Event Type</th>
                     <th className="py-3 px-4">Operator / Admin</th>
@@ -1064,14 +1022,14 @@ export const SuperAdminView: React.FC = () => {
                     <th className="py-3 px-4 text-right">Timestamp</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] bg-white">
+                <tbody className="divide-y divide-[var(--border-subtle)] bg-aura-card">
                   {[
                     { action: 'PORTAL_ACCESS', admin: 'superadmin@aura.io', summary: "Masqueraded as Rajesh Sharma (Aura Bistro)", ip: '122.172.88.14', time: '5 mins ago' },
                     { action: 'FEATURE_TOGGLE', admin: 'superadmin@aura.io', summary: "Enabled AI Copilot for Chai & Co Express", ip: '122.172.88.14', time: '22 mins ago' },
                     { action: 'PLAN_UPGRADE', admin: 'superadmin@aura.io', summary: "Upgraded The Vintage Bakery to Professional Plan", ip: '122.172.88.14', time: '1 hour ago' },
                     { action: 'BACKUP_CREATED', admin: 'SYSTEM_CRON', summary: "Automated incremental cluster backup completed", ip: '127.0.0.1', time: '3 hours ago' },
                   ].map((log, i) => (
-                    <tr key={i} className="hover:bg-[#F8FAFC]">
+                    <tr key={i} className="hover:bg-aura-dark">
                       <td className="py-3 px-4">
                         <span className="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-blue-50 text-blue-700">
                           {log.action}
@@ -1094,14 +1052,14 @@ export const SuperAdminView: React.FC = () => {
       {/* ── MODAL: PROVISION NEW BUSINESS ─────────────────────────────────── */}
       {isProvisionModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-lg bg-white rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5 animate-scale-in">
+          <div className="w-full max-w-lg bg-aura-card rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5 animate-scale-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
                   <Building2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-[var(--text-primary)]">Provision New Restaurant Tenant</h3>
+                  <h3 className="text-sm font-black text-[var(--text-primary)]">Add a business</h3>
                   <p className="text-[11px] text-[var(--text-muted)]">Initialize restaurant database, default menu catalog, and admin login.</p>
                 </div>
               </div>
@@ -1211,7 +1169,7 @@ export const SuperAdminView: React.FC = () => {
       {/* ── MODAL: CONFIGURE FEATURES PER TENANT ─────────────────────────── */}
       {isFeatureModalOpen && selectedTenant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-md bg-white rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4 animate-scale-in">
+          <div className="w-full max-w-md bg-aura-card rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4 animate-scale-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div>
                 <h3 className="text-sm font-black text-[var(--text-primary)]">
@@ -1229,7 +1187,7 @@ export const SuperAdminView: React.FC = () => {
                 <div
                   key={fKey}
                   onClick={() => handleToggleFeature(selectedTenant.id, fKey)}
-                  className="flex items-center justify-between p-3 rounded-xl border border-[var(--border-subtle)] bg-[#F8FAFC] hover:border-[var(--color-primary)] transition-all cursor-pointer"
+                  className="flex items-center justify-between p-3 rounded-xl border border-[var(--border-subtle)] bg-aura-dark hover:border-[var(--color-primary)] transition-all cursor-pointer"
                 >
                   <span className="text-xs font-bold text-[var(--text-primary)] capitalize">
                     {fKey.replace('_', ' ')}
@@ -1256,7 +1214,7 @@ export const SuperAdminView: React.FC = () => {
       {/* ── MODAL: CHANGE PLAN TIER ──────────────────────────────────────── */}
       {isPlanModalOpen && selectedTenant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-sm bg-white rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4 animate-scale-in">
+          <div className="w-full max-w-sm bg-aura-card rounded-2xl border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4 animate-scale-in">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div>
                 <h3 className="text-sm font-black text-[var(--text-primary)]">
@@ -1277,7 +1235,7 @@ export const SuperAdminView: React.FC = () => {
                   className={`w-full p-3.5 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                     selectedTenant.plan === p
                       ? 'border-[var(--color-primary)] bg-blue-50/50 shadow-xs'
-                      : 'border-[var(--border-subtle)] bg-white hover:border-slate-300'
+                      : 'border-[var(--border-subtle)] bg-aura-card hover:border-slate-300'
                   }`}
                 >
                   <div>

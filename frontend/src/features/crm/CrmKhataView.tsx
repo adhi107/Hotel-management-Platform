@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
 import { BookOpen, Users, Plus, Phone, MessageSquare, IndianRupee, ArrowDownRight, ArrowUpRight, Search, CheckCircle2, UserCheck, ShieldCheck } from 'lucide-react';
 import api from '../../services/api';
 import { KhataRecord, Customer } from '../../types';
@@ -45,7 +46,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
     fetchData();
   }, []);
 
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   const totalOutstanding = khataList.reduce((sum, k) => sum + (k.current_balance > 0 ? k.current_balance : 0), 0);
   const totalCollections = khataList.reduce((sum, k) => sum + k.total_paid, 0);
@@ -83,15 +84,15 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-aura-border">
         <div>
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center font-bold">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-aura-accentLight text-aura-accent flex items-center justify-center font-bold">
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-extrabold text-aura-text tracking-tight flex items-center gap-2">
-                <span>Customer CRM & Khata (Credit Ledger)</span>
+                <span>Customers & credit</span>
               </h1>
               <p className="text-xs text-aura-muted mt-0.5">
-                Customer profiles, loyalty tiers and traditional Indian food business credit ledger.
+                Find customer details and track purchases made on credit (khata).
               </p>
             </div>
           </div>
@@ -107,7 +108,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
                 : 'text-aura-muted hover:text-aura-text'
             }`}
           >
-            Khata Credit Ledger ({khataList.length})
+            Credit accounts ({khataList.length})
           </button>
           <button
             onClick={() => setActiveTab('customers')}
@@ -117,7 +118,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
                 : 'text-aura-muted hover:text-aura-text'
             }`}
           >
-            All Customers ({customers.length})
+            All customers ({customers.length})
           </button>
         </div>
       </div>
@@ -156,7 +157,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
               <ArrowUpRight className="w-3.5 h-3.5 text-aura-muted opacity-0 group-hover:opacity-100 transition-opacity" />
             </div>
             <h3 className="text-2xl font-black text-aura-text font-mono">{khataList.length} Accounts</h3>
-            <p className="text-[11px] text-teal-600 dark:text-teal-400 font-medium mt-1">Click to view all profiles →</p>
+            <p className="text-[11px] text-teal-600 dark:text-teal-400 font-medium mt-1">View customers →</p>
           </div>
         </div>
       )}
@@ -165,9 +166,9 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
       {activeTab === 'khata' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Customer Khata Accounts List */}
-          <div className="lg:col-span-2 glass-card rounded-2xl p-5 border border-aura-border space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-extrabold text-aura-text">Khata Customers</h3>
+          <div className="lg:col-span-2 min-w-0 glass-card rounded-2xl p-4 sm:p-5 border border-aura-border space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-aura-text">Customers with credit</h3>
               <input
                 type="text"
                 placeholder="Search by name or mobile..."
@@ -176,7 +177,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
                   setSearch(e.target.value);
                   setKhataPage(1);
                 }}
-                className="px-3 py-1.5 rounded-xl bg-aura-bg border border-aura-border text-xs text-aura-text placeholder:text-aura-muted focus:outline-none focus:border-zinc-900 dark:focus:border-white"
+                className="w-full min-w-0 sm:w-56 px-3 py-1.5 rounded-xl bg-aura-bg border border-aura-border text-xs text-aura-text placeholder:text-aura-muted focus:outline-none focus:border-zinc-900 dark:focus:border-white"
               />
             </div>
 
@@ -232,7 +233,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
           </div>
 
           {/* Account Ledger Details & Settlement Panel */}
-          <div className="glass-card rounded-2xl p-5 border border-aura-border space-y-4 flex flex-col justify-between">
+          <div className="min-w-0 glass-card rounded-2xl p-4 sm:p-5 border border-aura-border space-y-4 flex flex-col justify-between">
             {selectedKhata ? (
               <div className="space-y-4">
                 <div className="pb-3 border-b border-aura-border">
@@ -265,7 +266,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
                           : 'bg-aura-bg text-aura-muted border-aura-border'
                       }`}
                     >
-                      Give Credit (Udhar)
+                      Add credit
                     </button>
                   </div>
 
@@ -290,7 +291,7 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
                     disabled={entryAmount <= 0}
                     className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-black dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-bold shadow-md transition-all cursor-pointer active:scale-98 disabled:opacity-40"
                   >
-                    Record Transaction
+                    Save entry
                   </button>
                 </div>
 
@@ -313,18 +314,18 @@ export const CrmKhataView: React.FC<CrmKhataViewProps> = ({ onNavigate }) => {
             ) : (
               <div className="h-64 flex flex-col items-center justify-center text-aura-muted text-center">
                 <BookOpen className="w-10 h-10 text-aura-muted/40 mb-2" />
-                <p className="text-xs font-medium">Select a customer account to view ledger & record payments.</p>
+                <p className="text-xs font-medium">Select a customer to see their balance or record a payment.</p>
               </div>
             )}
           </div>
         </div>
       ) : (
         /* Full Customers CRM List */
-        <div className="glass-card rounded-2xl p-5 border border-aura-border space-y-4">
+        <div className="min-w-0 glass-card rounded-2xl p-4 sm:p-5 border border-aura-border space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-aura-border">
             <div>
-              <h3 className="text-sm font-extrabold text-aura-text">Customer Directory</h3>
-              <p className="text-xs text-aura-muted">Profiles, visit counts, and lifetime value analytics</p>
+              <h3 className="text-sm font-extrabold text-aura-text">All customers</h3>
+              <p className="text-xs text-aura-muted">See contact details, visits, and how much each customer has spent.</p>
             </div>
             <input
               type="text"

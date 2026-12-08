@@ -21,7 +21,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
     cls = 'badge-success';
   } else if (['confirmed', 'accepted', 'reserved', 'billing', 'new'].includes(s)) {
     cls = 'badge-info';
-  } else if (['preparing', 'pending', 'partially_paid', 'occupied', 'processing'].includes(s)) {
+  } else if (['preparing', 'pending', 'partially_paid', 'occupied', 'processing', 'pending_approval'].includes(s)) {
     cls = 'badge-warning';
   } else if (['cancelled', 'refunded', 'critical', 'cleaning', 'failed', 'rejected'].includes(s)) {
     cls = 'badge-danger';
@@ -29,7 +29,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
     cls = 'badge-neutral';
   }
 
-  const label = status?.replace(/_/g, ' ') ?? 'Unknown';
+  const label = s === 'pending_approval' ? 'Awaiting approval' : (status?.replace(/_/g, ' ') ?? 'Unknown');
 
   return (
     <span className={`${cls} ${className}`}>

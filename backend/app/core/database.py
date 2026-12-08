@@ -137,10 +137,11 @@ class MockAsyncCollection:
         res.inserted_ids = inserted_ids
         return res
 
-    async def update_one(self, filter: Dict[str, Any], update: Dict[str, Any]):
+    async def update_one(self, filter: Dict[str, Any], update: Dict[str, Any], upsert: bool = False):
         class UpdateResult:
             matched_count = 0
             modified_count = 0
+            upserted_id = None
         res = UpdateResult()
         for i, item in enumerate(self.store[self.name]):
             if self._matches(item, filter):
@@ -154,6 +155,14 @@ class MockAsyncCollection:
                         self.store[self.name][i][k] = self.store[self.name][i].get(k, 0) + v
                     res.modified_count = 1
                 break
+        if not res.matched_count and upsert:
+            document = {key: value for key, value in filter.items() if not key.startswith("$") and not isinstance(value, dict)}
+            document.update(update.get("$setOnInsert", {}))
+            document.update(update.get("$set", {}))
+            for key, value in update.get("$inc", {}).items():
+                document[key] = document.get(key, 0) + value
+            insert_result = await self.insert_one(document)
+            res.upserted_id = insert_result.inserted_id
         return res
 
     async def update_many(self, filter: Dict[str, Any], update: Dict[str, Any]):
@@ -229,7 +238,7 @@ async def connect_to_mongo():
         db._use_in_memory = False
         logger.info(f"Connected to MongoDB at {settings.MONGO_URI} (db: {settings.MONGO_DB_NAME})")
     except Exception as e:
-        if settings.USE_IN_MEMORY_DB_FALLBACK:
+        if settings.demo_accounts_enabled and settings.USE_IN_MEMORY_DB_FALLBACK:
             logger.warning(f"MongoDB not reachable ({e}). Initializing High-Performance In-Memory Async Document Engine.")
             db.db = MockAsyncDatabase(db._in_memory_store)
             db._use_in_memory = True

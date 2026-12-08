@@ -17,6 +17,7 @@ class Role(TenantDocument):
 
 class User(TenantDocument):
     email: EmailStr
+    username: Optional[str] = None
     hashed_password: str
     full_name: str
     phone: Optional[str] = None

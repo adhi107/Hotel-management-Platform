@@ -1,12 +1,19 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from typing import Optional, List, Dict, Any
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = Field(default=None, min_length=1, max_length=64)
     password: str
     tenant_id: Optional[str] = None
     branch_id: Optional[str] = None
     device_info: Optional[str] = "Desktop Web"
+
+    @model_validator(mode="after")
+    def require_login_identifier(self):
+        if (self.email is None) == (self.username is None):
+            raise ValueError("Provide either a username or an email address")
+        return self
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str

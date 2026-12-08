@@ -14,18 +14,15 @@ class MenuService:
 
     async def list_categories(self) -> List[Dict[str, Any]]:
         tenant_id = TenantContext.get_tenant_id()
-        query: Dict[str, Any] = {"is_deleted": {"$ne": True}}
-        if tenant_id:
-            query["tenant_id"] = {"$in": [tenant_id, "tenant-aura-enterprise-001"]}
+        query: Dict[str, Any] = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+        if not tenant_id:
+            return []
         cursor = self.categories_col.find(query).sort("sort_order", 1)
-        cats = await cursor.to_list(200)
-        if not cats:
-            cursor = self.categories_col.find({"is_deleted": {"$ne": True}}).sort("sort_order", 1)
-            cats = await cursor.to_list(200)
-        return cats
+        return [{key: value for key, value in cat.items() if key != "_id"} async for cat in cursor]
 
     async def create_category(self, req: CategoryCreate) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
+        await self.check_category(tenant_id, req.parent_id)
         cat_id = str(uuid.uuid4())
         doc = {
             "_id": cat_id,
@@ -44,25 +41,21 @@ class MenuService:
         await self.categories_col.insert_one(doc)
         return doc
 
-    async def list_products(self, category_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def list_products(self, category_id: Optional[str] = None, include_unavailable: bool = False) -> List[Dict[str, Any]]:
         tenant_id = TenantContext.get_tenant_id()
-        query: Dict[str, Any] = {"is_deleted": {"$ne": True}}
-        if tenant_id:
-            query["tenant_id"] = {"$in": [tenant_id, "tenant-aura-enterprise-001"]}
+        if not tenant_id:
+            return []
+        query: Dict[str, Any] = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+        if not include_unavailable:
+            query.update({"is_available": {"$ne": False}, "is_active": {"$ne": False}})
         if category_id and category_id != "all":
             query["category_id"] = category_id
         cursor = self.products_col.find(query).sort("name", 1)
-        prods = await cursor.to_list(500)
-        if not prods:
-            fallback_query: Dict[str, Any] = {"is_deleted": {"$ne": True}}
-            if category_id and category_id != "all":
-                fallback_query["category_id"] = category_id
-            cursor = self.products_col.find(fallback_query).sort("name", 1)
-            prods = await cursor.to_list(500)
-        return prods
+        return [{key: value for key, value in product.items() if key != "_id"} async for product in cursor]
 
     async def create_product(self, req: ProductCreate) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
+        await self.check_category(tenant_id, req.category_id)
         prod_id = str(uuid.uuid4())
         doc = {
             "_id": prod_id,
@@ -105,18 +98,24 @@ class MenuService:
     async def update_product(self, product_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
         clean_updates = {k: v for k, v in updates.items() if v is not None}
+        await self.check_category(tenant_id, clean_updates.get("category_id"))
         clean_updates["updated_at"] = datetime.now(timezone.utc).isoformat()
         if "name" in clean_updates:
             clean_updates["slug"] = clean_updates["name"].lower().replace(" ", "-")
         
-        await self.products_col.update_one(
-            {"id": product_id, "tenant_id": tenant_id},
-            {"$set": clean_updates}
-        )
-        updated = await self.products_col.find_one({"id": product_id, "tenant_id": tenant_id})
+        query = {"id": product_id, "tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+        await self.products_col.update_one(query, {"$set": clean_updates})
+        updated = await self.products_col.find_one(query)
         if not updated:
             raise NotFoundException(f"Product {product_id} not found")
+        updated.pop("_id", None)
         return updated
+
+    async def check_category(self, tenant_id: str, category_id: str | None) -> None:
+        if category_id and not await self.categories_col.find_one({
+            "id": category_id, "tenant_id": tenant_id, "is_deleted": {"$ne": True},
+        }):
+            raise NotFoundException("Category", category_id)
 
     async def delete_product(self, product_id: str) -> bool:
         tenant_id = TenantContext.get_tenant_id()

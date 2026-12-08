@@ -19,6 +19,7 @@ async def connect_to_redis():
             settings.REDIS_URL,
             encoding="utf-8",
             decode_responses=True,
+            protocol=2,
             socket_connect_timeout=2
         )
         await redis_client.redis.ping()

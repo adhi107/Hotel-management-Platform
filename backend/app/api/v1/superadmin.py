@@ -1,15 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
-from typing import List, Dict, Any, Optional
+from fastapi import APIRouter, Depends, Body
+from typing import List, Dict, Any
 from datetime import datetime, timezone
 from app.schemas.common import APIResponse
 from app.core.database import get_collection
-from app.core.dependencies import get_current_user
-from app.core.security import create_access_token
+from app.core.dependencies import require_super_admin
 
-router = APIRouter(prefix="/superadmin", tags=["Super Admin Platform Control"])
+router = APIRouter(
+    prefix="/superadmin",
+    tags=["Super Admin Platform Control"],
+    dependencies=[Depends(require_super_admin)],
+)
 
 @router.get("/stats", response_model=APIResponse[dict])
-async def get_platform_stats(current_user: dict = Depends(get_current_user)):
+async def get_platform_stats():
     """Global Super Admin Telemetry: GMV, MRR, Total Tenants, System Health"""
     tenants_col = get_collection("tenants")
     orders_col = get_collection("orders")
@@ -48,7 +51,7 @@ async def get_platform_stats(current_user: dict = Depends(get_current_user)):
     )
 
 @router.get("/tenants", response_model=APIResponse[List[dict]])
-async def list_all_tenants(current_user: dict = Depends(get_current_user)):
+async def list_all_tenants():
     """List all registered business tenants with full feature flags and status"""
     tenants_col = get_collection("tenants")
     tenants = await tenants_col.find({"is_deleted": {"$ne": True}}).to_list(100)
@@ -83,10 +86,7 @@ async def list_all_tenants(current_user: dict = Depends(get_current_user)):
     return APIResponse(data=result, message="All tenants retrieved")
 
 @router.post("/broadcast", response_model=APIResponse[dict])
-async def broadcast_announcement(
-    payload: Dict[str, Any] = Body(...),
-    current_user: dict = Depends(get_current_user)
-):
+async def broadcast_announcement(payload: Dict[str, Any] = Body(...)):
     """Broadcast global message or alert to all connected restaurant dashboards"""
     return APIResponse(
         data={"broadcast_id": "bc-101", "delivered_count": 4, "timestamp": datetime.now(timezone.utc).isoformat()},
@@ -94,10 +94,7 @@ async def broadcast_announcement(
     )
 
 @router.post("/maintenance", response_model=APIResponse[dict])
-async def toggle_maintenance(
-    payload: Dict[str, Any] = Body(...),
-    current_user: dict = Depends(get_current_user)
-):
+async def toggle_maintenance(payload: Dict[str, Any] = Body(...)):
     """Toggle system maintenance mode"""
     enabled = payload.get("enabled", False)
     return APIResponse(
@@ -106,7 +103,7 @@ async def toggle_maintenance(
     )
 
 @router.get("/audit-logs", response_model=APIResponse[List[dict]])
-async def get_audit_logs(current_user: dict = Depends(get_current_user)):
+async def get_audit_logs():
     """System-wide Super Admin audit trail"""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     logs = [

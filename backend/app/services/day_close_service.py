@@ -1,30 +1,73 @@
 import uuid
-from typing import Dict, Any, List, Optional
-from datetime import datetime, timezone
+from typing import Dict, Any
+from datetime import date, datetime, timezone
 from app.core.database import get_collection
+from app.core.exceptions import BadRequestException, TenantIsolationException
 from app.core.tenant_context import TenantContext
-from app.schemas.day_close import DayCloseCreate
+from app.schemas.day_close import DayCloseAmountField, DayCloseCreate
+from app.services.reporting_service import BUSINESS_TZ, ReportingService
 
 class DayCloseService:
     def __init__(self):
         self.day_close_col = get_collection("day_close")
-        self.orders_col = get_collection("orders")
-        self.expenses_col = get_collection("expenses")
-        self.khata_col = get_collection("customer_khata")
+        self.reporting = ReportingService()
 
-    async def get_day_summary(self, business_date: Optional[str] = None) -> Dict[str, Any]:
+    def _tenant_scope(self) -> Dict[str, Any]:
         tenant_id = TenantContext.get_tenant_id()
-        branch_id = TenantContext.get_branch_id()
-        target_date = business_date or datetime.now().strftime("%Y-%m-%d")
+        if not tenant_id:
+            raise TenantIsolationException()
+        return {"tenant_id": tenant_id}
 
-        query: Dict[str, Any] = {"tenant_id": tenant_id, "is_deleted": {"$ne": True}}
+    async def get_close_history(
+        self,
+        *,
+        from_date: date | None,
+        to_date: date | None,
+        amount_field: DayCloseAmountField,
+        min_amount: float | None,
+        max_amount: float | None,
+        sort: str,
+        page: int,
+        page_size: int,
+    ) -> Dict[str, Any]:
+        query = {**self._tenant_scope(), "is_deleted": {"$ne": True}}
+        branch_id = TenantContext.get_branch_id()
         if branch_id:
             query["branch_id"] = branch_id
 
-        orders = await self.orders_col.find(query).to_list(1000)
-        # Filter for today's orders
-        day_orders = [o for o in orders if str(o.get("created_at", "")).startswith(target_date)]
+        date_range = {}
+        if from_date:
+            date_range["$gte"] = from_date.isoformat()
+        if to_date:
+            date_range["$lte"] = to_date.isoformat()
+        if date_range:
+            query["business_date"] = date_range
 
+        amount_range = {}
+        if min_amount is not None:
+            amount_range["$gte"] = min_amount
+        if max_amount is not None:
+            amount_range["$lte"] = max_amount
+        if amount_range:
+            query[amount_field] = amount_range
+
+        date_direction = 1 if sort == "oldest" else -1
+        order = [("business_date", date_direction), ("closed_at", date_direction), ("id", date_direction)]
+        if sort in ("amount_high", "amount_low"):
+            order.insert(0, (amount_field, 1 if sort == "amount_low" else -1))
+
+        total = await self.day_close_col.count_documents(query)
+        cursor = self.day_close_col.find(query).sort(order).skip((page - 1) * page_size)
+        records = await cursor.to_list(page_size)
+        for record in records:
+            record_id = record.pop("_id", None)
+            record["id"] = str(record.get("id") or record_id)
+        return {"items": records, "total": total}
+
+    async def get_day_summary(self, business_date: date | None = None) -> Dict[str, Any]:
+        self._tenant_scope()
+        target_date = business_date or datetime.now(BUSINESS_TZ).date()
+        day_orders = await self.reporting.live_orders(target_date, target_date)
         total_sales = sum(o.get("grand_total", 0.0) for o in day_orders if o.get("status") != "cancelled")
         total_orders = len(day_orders)
         
@@ -47,15 +90,14 @@ class DayCloseService:
                     khata_sales += amt
 
         # Expenses
-        expenses = await self.expenses_col.find(query).to_list(200)
-        day_expenses = [e for e in expenses if str(e.get("expense_date", "")).startswith(target_date)]
+        day_expenses = await self.reporting.live_expenses(target_date, target_date)
         total_expenses = sum(e.get("amount", 0.0) for e in day_expenses)
 
-        # Expected cash in drawer = cash sales - cash expenses
+        # Drawer reconciliation adds the opening float when the register closes.
         expected_cash = max(0.0, cash_sales)
 
         return {
-            "business_date": target_date,
+            "business_date": target_date.isoformat(),
             "total_orders": total_orders,
             "total_sales": round(total_sales, 2),
             "cash_sales": round(cash_sales, 2),
@@ -67,24 +109,26 @@ class DayCloseService:
         }
 
     async def execute_day_close(self, req: DayCloseCreate) -> Dict[str, Any]:
-        tenant_id = TenantContext.get_tenant_id()
         branch_id = TenantContext.get_branch_id()
+        if not branch_id:
+            raise BadRequestException("Select a restaurant location before closing the register.")
         user = TenantContext.get_current_user()
 
         summary = await self.get_day_summary(req.business_date)
-        expected_cash = summary["expected_cash"] + req.opening_cash_float
+        expected_cash = round(summary["expected_cash"] + req.opening_cash_float, 2)
         discrepancy = round(req.actual_cash_counted - expected_cash, 2)
 
         close_id = str(uuid.uuid4())
         doc = {
             "_id": close_id,
             "id": close_id,
-            "tenant_id": tenant_id,
+            **self._tenant_scope(),
+            "organization_id": TenantContext.get_org_id(),
             "branch_id": branch_id,
-            "business_date": req.business_date,
+            "business_date": summary["business_date"],
             "closed_at": datetime.now(timezone.utc).isoformat(),
             "closed_by_user_id": user.get("id") if user else "system",
-            "closed_by_name": user.get("role", "Owner") if user else "Admin",
+            "closed_by_name": (user.get("full_name") or user.get("role", "Owner")) if user else "Admin",
             "total_orders": summary["total_orders"],
             "total_sales": summary["total_sales"],
             "cash_sales": summary["cash_sales"],

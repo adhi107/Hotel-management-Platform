@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { TopBar } from './components/TopBar';
 import { Sidebar, ActiveTab } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
-import { CommandPalette } from './components/CommandPalette';
+import { MobileTools } from './components/MobileTools';
 import { useAuthStore } from './stores/authStore';
 
 // Feature Views
@@ -24,6 +24,7 @@ import { SuperAdminView } from './features/superadmin/SuperAdminView';
 import { CustomerOrderingView } from './features/customer/CustomerOrderingView';
 import { SetupWizard } from './features/onboarding/SetupWizard';
 import { LoginPage } from './features/auth/LoginPage';
+import { GuestBookingPage } from './features/customer/GuestBookingPage';
 
 // Components & Utilities
 import { SplashScreen } from './components/SplashScreen';
@@ -32,59 +33,86 @@ import { OfflineBanner } from './components/OfflineBanner';
 // Modals
 import { AiAssistantModal } from './features/ai/AiAssistantModal';
 import { AlertCenterModal } from './features/alerts/AlertCenterModal';
-import { AuthModal } from './features/auth/AuthModal';
-import { MobileDrawerModal } from './components/MobileDrawerModal';
-import { ShieldCheck, LogOut, SunMoon } from 'lucide-react';
+import { getWorkspaceGroups, getWorkspaceRole } from './components/workspaceModules';
 
 export const App: React.FC = () => {
-  const { user, tenant, uiMode, themeMode, setThemeMode, logout, loadSession } = useAuthStore();
-  const [showSplash, setShowSplash] = useState(true);
+  const loadSession = useAuthStore((state) => state.loadSession);
+  const [sessionReady, setSessionReady] = useState(false);
+  const sessionRequest = useRef<Promise<void>>();
+
+  useEffect(() => {
+    const startedAt = performance.now();
+    let active = true;
+    let timer: number | undefined;
+
+    sessionRequest.current ??= loadSession();
+    void sessionRequest.current.finally(() => {
+      if (!active) return;
+      const remaining = Math.max(0, 800 - (performance.now() - startedAt));
+      timer = window.setTimeout(() => setSessionReady(true), remaining);
+    });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [loadSession]);
+
+  useEffect(() => {
+    const syncSession = (event: StorageEvent) => {
+      if ((event.key === 'aura_tenant_id' && event.oldValue !== event.newValue)
+        || (event.key === 'aura_refresh_token' && !event.newValue)) {
+        window.location.reload();
+      }
+    };
+    window.addEventListener('storage', syncSession);
+    return () => window.removeEventListener('storage', syncSession);
+  }, []);
+
+  return (
+    <>
+      {sessionReady && (
+        <>
+          <OfflineBanner />
+          <Workspace />
+        </>
+      )}
+      <SplashScreen isLoading={!sessionReady} />
+    </>
+  );
+};
+
+const Workspace: React.FC = () => {
+  const { user, tenant, uiMode, activeBranchId } = useAuthStore();
   
   // Active Tab state
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [bookingOpen, setBookingOpen] = useState(false);
   
   // Modal states
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const role = getWorkspaceRole(user);
+  const saleTools = getWorkspaceGroups(user, uiMode, tenant?.features).flatMap(group => group.items);
+  const saleTool = saleTools.some(item => item.id === 'pos') ? 'pos'
+    : saleTools.some(item => item.id === 'quick-sale') ? 'quick-sale' : null;
 
   useEffect(() => {
-    loadSession();
-  }, []);
+    setActiveTab(role === 'cashier' ? 'quick-sale' : role === 'chef' ? 'kds' : 'dashboard');
+  }, [role, user?.id]);
 
-  useEffect(() => {
-    if (user) {
-      if (user.role === 'cashier' || user.email === 'cashier@aura.io') {
-        setActiveTab('quick-sale');
-      } else if (user.role === 'chef' || user.role === 'kitchen' || user.email === 'chef@aura.io') {
-        setActiveTab('kds');
-      } else {
-        setActiveTab('dashboard');
-      }
-    }
-  }, [user?.email, user?.role]);
 
-  const isSuperAdmin = user?.is_super_admin || user?.role === 'super_admin' || user?.email === 'admin@aura.io';
+  const isSuperAdmin = user?.role === 'super_admin';
 
-  const toggleTheme = () => {
-    const nextTheme = themeMode === 'dark' ? 'bw' : 'dark';
-    setThemeMode(nextTheme);
-  };
 
   // 1. If not authenticated, render the Enterprise Login Gateway
   if (!user) {
     return (
-      <div className="h-screen w-screen overflow-hidden bg-[#FAFAFA] dark:bg-[#09090B] font-sans selection:bg-zinc-900 selection:text-white">
-        {showSplash && (
-          <SplashScreen
-            onComplete={() => setShowSplash(false)}
-            brandName={tenant?.name || 'NOVAFOOD OS'}
-          />
-        )}
-        <OfflineBanner />
-        <LoginPage />
+      <div className="h-full max-h-[100dvh] overflow-y-auto bg-aura-bg">
+        {bookingOpen
+          ? <GuestBookingPage onBack={() => setBookingOpen(false)} />
+          : <LoginPage onBookOrder={() => setBookingOpen(true)} />}
       </div>
     );
   }
@@ -92,71 +120,26 @@ export const App: React.FC = () => {
   // 2. Super Admin Dedicated Pure Console (NO restaurant sidebar, NO tenant restaurant nav)
   if (isSuperAdmin) {
     return (
-      <div className="h-screen w-screen overflow-hidden bg-aura-bg text-aura-text flex flex-col font-sans selection:bg-zinc-900 selection:text-white">
-        {showSplash && (
-          <SplashScreen
-            onComplete={() => setShowSplash(false)}
-            brandName="NOVAFOOD SUPER ADMIN"
-          />
-        )}
-        <OfflineBanner />
+      <div className="workspace-shell w-full overflow-hidden bg-aura-bg text-aura-text flex flex-col font-sans">
 
         {/* Dedicated Super Admin Top Header */}
-        <header className="h-14 bg-aura-card border-b border-aura-border px-4 sm:px-6 flex items-center justify-between shrink-0 z-30">
+        <header className="workspace-topbar bg-aura-card border-b border-aura-border px-2 sm:px-6 flex items-center justify-between shrink-0 z-30">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center font-black text-sm shadow-sm">
-              N
-            </div>
+            <span className="brand-mark" aria-hidden="true">H</span>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-sm tracking-tight text-aura-text">NOVAFOOD PLATFORM</span>
-                <span className="px-2 py-0.5 rounded-full bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 text-[10px] font-bold uppercase tracking-wider">
+              <div className="flex items-start sm:items-center sm:gap-2 flex-col sm:flex-row">
+                <span className="font-semibold text-xs sm:text-sm tracking-tight text-aura-text">Hotel Management</span>
+                <span className="sm:px-2 sm:py-0.5 rounded-full sm:bg-aura-accentLight text-aura-accent text-[10px] font-bold uppercase tracking-wider">
                   Super Admin
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Live Cluster Health */}
-            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>SaaS Platform Online</span>
-            </div>
-
-            {/* Theme Toggle */}
-            <button
-              onClick={toggleTheme}
-              className="w-8 h-8 rounded-lg border border-aura-border text-aura-text hover:bg-aura-dark flex items-center justify-center transition-colors cursor-pointer"
-              title={themeMode === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-            >
-              <SunMoon className="w-4 h-4 text-aura-text" />
-            </button>
-
-            {/* Admin Profile & Logout */}
-            <div className="flex items-center gap-2 pl-2 border-l border-aura-border">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-full bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 flex items-center justify-center text-xs font-bold">
-                  SA
-                </div>
-                <span className="text-xs font-bold text-aura-text hidden md:inline">
-                  Super Admin
-                </span>
-              </div>
-              <button 
-                onClick={logout}
-                className="h-8 px-2.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer"
-                title="Sign out of Super Admin"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
-            </div>
-          </div>
         </header>
 
         {/* Super Admin Full-Screen Workspace */}
-        <main className="flex-1 h-full overflow-y-auto bg-aura-bg">
+        <main className="min-h-0 flex-1 overflow-y-auto bg-aura-bg">
           <SuperAdminView />
         </main>
       </div>
@@ -165,39 +148,22 @@ export const App: React.FC = () => {
 
   // 3. Restaurant Tenant (Owner, Cashier, Chef, Manager): Full Cockpit with Sidebar & Workspace
   return (
-    <div className="h-screen w-screen overflow-hidden bg-aura-bg text-aura-text flex flex-col font-sans selection:bg-zinc-900 selection:text-white">
-      {/* Branded Native Boot Splash Screen */}
-      {showSplash && (
-        <SplashScreen
-          onComplete={() => setShowSplash(false)}
-          brandName={tenant?.name || 'NOVAFOOD OS'}
-        />
-      )}
-
-      {/* Real-time Connectivity Status Banner */}
-      <OfflineBanner />
+    <div className="workspace-shell w-full overflow-hidden bg-aura-bg text-aura-text flex flex-col font-sans">
 
       {/* TopBar */}
-      <TopBar
-        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        onOpenAiCopilot={() => setIsAiModalOpen(true)}
-        onOpenAlerts={() => setIsAlertsModalOpen(true)}
-        onOpenDayClose={() => setActiveTab('day-close')}
-        onOpenSettings={() => setActiveTab('settings')}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
-      />
+      <TopBar onOpenAlerts={() => setIsAlertsModalOpen(true)} />
 
       {/* Main Container Layout */}
       <div className="flex-1 flex overflow-hidden min-h-0">
         {/* Fixed Enterprise Sidebar */}
-        <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
+        <Sidebar activeTab={activeTab} onTabChange={setActiveTab} onOpenAi={() => setIsAiModalOpen(true)} />
 
         {/* Independently Scrollable Workspace */}
-        <main className="flex-1 h-full overflow-y-auto pb-24 lg:pb-6 bg-aura-bg">
+        <main key={JSON.stringify([user.id, user.tenant_id, activeBranchId, activeTab])} className="flex-1 min-w-0 h-full overflow-y-auto pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-6 bg-aura-bg">
           {activeTab === 'dashboard' && (
             <ExecutiveDashboard 
               onNavigate={setActiveTab}
-              onNavigateToQuickSale={() => setActiveTab(uiMode === 'simple' ? 'quick-sale' : 'pos')} 
+              onNavigateToQuickSale={saleTool ? () => setActiveTab(saleTool) : undefined}
             />
           )}
           {activeTab === 'live-ops' && <OwnerLiveOpsView onNavigate={setActiveTab} />}
@@ -223,26 +189,15 @@ export const App: React.FC = () => {
       <MobileBottomNav
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onOpenMore={() => setIsMobileDrawerOpen(true)}
-      />
-
-      {/* Native Mobile Menu Drawer */}
-      <MobileDrawerModal
-        isOpen={isMobileDrawerOpen}
-        onClose={() => setIsMobileDrawerOpen(false)}
-        activeTab={activeTab}
-        onNavigate={setActiveTab}
-        onOpenAi={() => setIsAiModalOpen(true)}
-        onOpenDayClose={() => setActiveTab('day-close')}
+        onOpenMore={() => setIsMobileToolsOpen(true)}
       />
 
       {/* Modals */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
+      <MobileTools
+        isOpen={isMobileToolsOpen}
+        onClose={() => setIsMobileToolsOpen(false)}
         onNavigate={setActiveTab}
-        onOpenAi={() => { setIsCommandPaletteOpen(false); setIsAiModalOpen(true); }}
-        onOpenDayClose={() => { setIsCommandPaletteOpen(false); setActiveTab('day-close'); }}
+        onOpenAi={() => { setIsMobileToolsOpen(false); setIsAiModalOpen(true); }}
       />
 
       <AiAssistantModal
@@ -255,10 +210,6 @@ export const App: React.FC = () => {
         onClose={() => setIsAlertsModalOpen(false)}
       />
 
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-      />
     </div>
   );
 };

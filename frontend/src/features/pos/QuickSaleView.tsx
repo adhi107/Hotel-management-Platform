@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { getCurrencySymbol } from '../../utils/currency';
+import { billTax, billTotal } from '../../utils/billing';
+import { OrderBill, useOrderBill } from '../orders/OrderBill';
 import { 
   Zap, 
   Trash2, 
@@ -21,14 +24,15 @@ import {
 import api from '../../services/api';
 import { useAuthStore } from '../../stores/authStore';
 import { useToast } from '../../context/ToastContext';
-import { Product, Category } from '../../types';
-import { DEFAULT_PRODUCTS, DEFAULT_CATEGORIES } from '../../utils/defaultCatalog';
+import { Product } from '../../types';
+import { useOrderingMenu } from '../menu/useOrderingMenu';
 
 export const QuickSaleView: React.FC = () => {
   const { tenant } = useAuthStore();
   const toast = useToast();
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const { catalog, menuError, refreshMenu } = useOrderingMenu();
+  const products = catalog?.products ?? [];
+  const categories = catalog?.categories ?? [];
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [mobileView, setMobileView] = useState<'catalog' | 'cart'>('catalog');
@@ -40,25 +44,16 @@ export const QuickSaleView: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<any>(null);
+  const { bill, openingBill, billError, openBill, closeBill } = useOrderBill();
 
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [pRes, cRes] = await Promise.all([
-          api.get('/menu/products'),
-          api.get('/menu/categories')
-        ]);
-        const pList = pRes.data.data?.length > 0 ? pRes.data.data : DEFAULT_PRODUCTS;
-        const cList = cRes.data.data?.length > 0 ? cRes.data.data : DEFAULT_CATEGORIES;
-        setProducts(pList);
-        setCategories(cList);
-      } catch (err) {
-        setProducts(DEFAULT_PRODUCTS);
-        setCategories(DEFAULT_CATEGORIES);
-      }
-    };
-    loadData();
-  }, []);
+    if (!catalog) return;
+    const available = new Set(catalog.products.map(product => product.id));
+    setCart(current => {
+      const orderable = current.filter(item => available.has(item.product.id));
+      return orderable.length === current.length ? current : orderable;
+    });
+  }, [catalog]);
 
   const addToCart = (product: Product) => {
     setCart(prev => {
@@ -93,9 +88,10 @@ export const QuickSaleView: React.FC = () => {
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = cart.reduce((sum, item) => sum + item.product.base_price * item.quantity, 0);
   const taxRate = tenant?.config?.tax_percent ?? 5.0;
-  const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-  const grandTotal = subtotal + tax;
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const tax = billTax(subtotal, taxRate);
+  const charges = cart.length ? tenant?.bill_template?.charges ?? [] : [];
+  const grandTotal = billTotal(subtotal, tax, charges);
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -124,7 +120,7 @@ export const QuickSaleView: React.FC = () => {
         ]
       };
 
-      const res = await api.post('/pos/orders', payload);
+      const res = await api.post('/pos/orders', { ...payload, expected_total: grandTotal });
       setCompletedOrder(res.data.data);
       setCart([]);
       setCustomerName('');
@@ -133,7 +129,10 @@ export const QuickSaleView: React.FC = () => {
       toast.success('Sale Recorded', `Receipt #${res.data.data?.order_number || '101'} created for ${currency}${grandTotal.toFixed(2)}`);
     } catch (err: any) {
       console.error('Quick Sale checkout failed:', err);
-      toast.error('Sale Failed', err.response?.data?.error?.message || 'Order creation failed.');
+      const problem = err.response?.data?.detail ?? err.response?.data?.error;
+      if (problem?.code === 'ITEM_UNAVAILABLE') await refreshMenu();
+      if (problem?.code === 'BILL_TOTAL_CHANGED') await useAuthStore.getState().loadSession();
+      toast.error('Sale Failed', problem?.message || 'Order creation failed.');
     } finally {
       setIsSubmitting(false);
     }
@@ -147,6 +146,8 @@ export const QuickSaleView: React.FC = () => {
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 p-3 sm:p-4 md:p-6 max-w-7xl mx-auto font-sans relative pb-36 lg:pb-4 min-h-[calc(100vh-4.5rem)] lg:h-[calc(100vh-5rem)] overflow-y-auto lg:overflow-hidden">
+      {menuError && <p className="alert-danger" role="alert">Couldn’t refresh the menu. <button type="button" className="underline" onClick={() => void refreshMenu()}>Retry</button></p>}
+
       
       {/* Mobile Top Segmented Tab Switcher (Catalog vs Cart) */}
       <div className="flex lg:hidden items-center justify-between bg-zinc-100 dark:bg-zinc-800/80 p-1.5 rounded-2xl border border-zinc-200 dark:border-zinc-700 shrink-0">
@@ -159,7 +160,7 @@ export const QuickSaleView: React.FC = () => {
           }`}
         >
           <Utensils className="w-4 h-4" />
-          <span>Catalog</span>
+          <span>Menu</span>
         </button>
 
         <button
@@ -185,6 +186,11 @@ export const QuickSaleView: React.FC = () => {
         mobileView === 'cart' ? 'hidden lg:flex' : 'flex'
       }`}>
         
+        <header>
+          <h1 className="workspace-title">Quick sale</h1>
+          <p className="text-xs text-aura-muted mt-1">Add dishes, then choose how the customer will pay.</p>
+        </header>
+
         {/* Search & Category Filter */}
         <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
@@ -342,7 +348,7 @@ export const QuickSaleView: React.FC = () => {
                 </button>
               )}
               <Zap className="w-4 h-4 text-zinc-900 dark:text-white" />
-              <h3 className="font-extrabold text-sm text-aura-text">Quick Cart</h3>
+              <h3 className="font-extrabold text-sm text-aura-text">Current sale</h3>
               {cart.length > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10px] font-bold text-aura-text">
                   {totalItemsCount} items
@@ -407,14 +413,14 @@ export const QuickSaleView: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
-                placeholder="Customer Name (Optional)"
+                placeholder="Customer name (optional)"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-white"
               />
               <input
                 type="text"
-                placeholder="Phone (For Khata/Bill)"
+                placeholder="Customer phone (for credit or receipt)"
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-white"
@@ -434,6 +440,11 @@ export const QuickSaleView: React.FC = () => {
               <span>GST ({taxRate}%)</span>
               <span className="font-mono">{currency}{tax.toFixed(2)}</span>
             </div>
+            {charges.map((charge, index) => (
+              <div className="flex justify-between gap-2" key={index}>
+                <span>{charge.name}</span><span className="font-mono">{currency}{charge.amount.toFixed(2)}</span>
+              </div>
+            ))}
             <div className="flex justify-between text-base font-black text-zinc-950 dark:text-white pt-1.5 border-t border-zinc-200 dark:border-zinc-800">
               <span>Grand Total</span>
               <span className="font-mono text-xl">{currency}{grandTotal.toFixed(2)}</span>
@@ -531,7 +542,8 @@ export const QuickSaleView: React.FC = () => {
 
             <div className="flex gap-2.5">
               <button
-                onClick={() => window.print()}
+                onClick={() => void openBill(completedOrder.id, `/pos/orders/${encodeURIComponent(completedOrder.id)}/bill`)}
+                disabled={openingBill !== null}
                 className="flex-1 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Receipt className="w-4 h-4" /> Print Bill
@@ -543,9 +555,11 @@ export const QuickSaleView: React.FC = () => {
                 Next Sale
               </button>
             </div>
+            {billError && <p className="text-sm text-aura-rose" role="alert">Couldn’t open the bill. Try again.</p>}
           </div>
         </div>
       )}
+      {bill && <OrderBill bill={bill} onClose={closeBill} />}
     </div>
   );
 };

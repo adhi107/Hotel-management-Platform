@@ -165,8 +165,8 @@ class InventoryService:
         if "code" in update_dict:
             update_dict["code"] = update_dict["code"].upper()
 
-        await self.ingredients_col.update_one({"id": ingredient_id}, {"$set": update_dict})
-        updated = await self.ingredients_col.find_one({"id": ingredient_id})
+        await self.ingredients_col.update_one({"id": ingredient_id, "tenant_id": tenant_id}, {"$set": update_dict})
+        updated = await self.ingredients_col.find_one({"id": ingredient_id, "tenant_id": tenant_id})
         enriched = self._enrich_ingredient(updated)
         await self._broadcast_inventory_event("INGREDIENT_UPDATED", enriched)
         return enriched
@@ -178,10 +178,10 @@ class InventoryService:
             raise NotFoundException("Ingredient", ingredient_id)
 
         await self.ingredients_col.update_one(
-            {"id": ingredient_id},
+            {"id": ingredient_id, "tenant_id": tenant_id},
             {"$set": {"is_deleted": True, "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
-        await self._broadcast_inventory_event("INGREDIENT_DELETED", {"id": ingredient_id})
+        await self._broadcast_inventory_event("INGREDIENT_DELETED", {"id": ingredient_id, "tenant_id": tenant_id})
         return {"status": "success", "message": "Ingredient archived successfully"}
 
     async def adjust_stock(self, req: StockAdjustmentRequest) -> Dict[str, Any]:
@@ -208,7 +208,7 @@ class InventoryService:
         unit_cost = req.unit_cost if req.unit_cost is not None else float(ing.get("unit_cost", 0.0))
 
         await self.ingredients_col.update_one(
-            {"id": req.ingredient_id},
+            {"id": req.ingredient_id, "tenant_id": tenant_id},
             {"$set": {"current_stock": new_stock, "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
 
@@ -222,7 +222,7 @@ class InventoryService:
             notes=req.notes or f"Manual stock {req.transaction_type.replace('_', ' ')}"
         )
 
-        updated = await self.ingredients_col.find_one({"id": req.ingredient_id})
+        updated = await self.ingredients_col.find_one({"id": req.ingredient_id, "tenant_id": tenant_id})
         enriched = self._enrich_ingredient(updated)
 
         # Check low stock alert
@@ -268,7 +268,7 @@ class InventoryService:
         current_qty = float(ing.get("current_stock", 0.0))
         new_stock = max(0.0, current_qty - req.quantity)
         await self.ingredients_col.update_one(
-            {"id": req.ingredient_id},
+            {"id": req.ingredient_id, "tenant_id": tenant_id},
             {"$set": {"current_stock": new_stock, "updated_at": datetime.now(timezone.utc).isoformat()}}
         )
 
@@ -282,7 +282,7 @@ class InventoryService:
             notes=f"Wastage: {req.reason} ({req.notes or 'Kitchen reported'})"
         )
 
-        updated = await self.ingredients_col.find_one({"id": req.ingredient_id})
+        updated = await self.ingredients_col.find_one({"id": req.ingredient_id, "tenant_id": tenant_id})
         enriched = self._enrich_ingredient(updated)
 
         if new_stock <= float(ing.get("minimum_stock", 10.0)):
@@ -309,7 +309,7 @@ class InventoryService:
             unit_cost = item.unit_cost if item.unit_cost is not None else float(ing.get("unit_cost", 0.0))
 
             await self.ingredients_col.update_one(
-                {"id": item.ingredient_id},
+                {"id": item.ingredient_id, "tenant_id": tenant_id},
                 {"$set": {"current_stock": new_stock, "unit_cost": unit_cost, "updated_at": datetime.now(timezone.utc).isoformat()}}
             )
 
@@ -324,7 +324,7 @@ class InventoryService:
                 notes=f"Bulk Replenishment {req.invoice_number or ''} {req.notes or ''}".strip()
             )
 
-            updated = await self.ingredients_col.find_one({"id": item.ingredient_id})
+            updated = await self.ingredients_col.find_one({"id": item.ingredient_id, "tenant_id": tenant_id})
             updated_items.append(self._enrich_ingredient(updated))
 
         await self._broadcast_inventory_event("INVENTORY_BULK_UPDATED", updated_items)
@@ -379,7 +379,7 @@ class InventoryService:
                 new_stock = max(0.0, current_stock - req_qty)
 
                 await self.ingredients_col.update_one(
-                    {"id": ing["id"]},
+                    {"id": ing["id"], "tenant_id": tenant_id},
                     {"$set": {"current_stock": new_stock, "updated_at": datetime.now(timezone.utc).isoformat()}}
                 )
 
@@ -395,7 +395,7 @@ class InventoryService:
                     notes=f"Recipe Auto-Deduction: {qty}x {prod_name}"
                 )
 
-                updated = await self.ingredients_col.find_one({"id": ing["id"]})
+                updated = await self.ingredients_col.find_one({"id": ing["id"], "tenant_id": tenant_id})
                 enriched = self._enrich_ingredient(updated)
                 deducted_ingredients.append(enriched)
 

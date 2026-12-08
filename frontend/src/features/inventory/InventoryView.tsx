@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { formatAmount, getCurrencySymbol } from '../../utils/currency';
 import {
   Package,
   AlertTriangle,
@@ -32,9 +33,10 @@ import {
   UtensilsCrossed,
   ArrowRight,
   LayoutGrid,
+  ChevronDown,
   List as ListIcon
 } from 'lucide-react';
-import api from '../../services/api';
+import api, { getApiBranch } from '../../services/api';
 import { realtimeWS } from '../../services/websocket';
 import { Ingredient, InventoryTransaction, InventoryAnalytics, ReorderSuggestion } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
@@ -48,7 +50,7 @@ interface InventoryViewProps {
 
 export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
   const { tenant, user } = useAuthStore();
-  const currency = tenant?.config?.currency_symbol || '₹';
+  const currency = getCurrencySymbol(tenant?.config?.currency_symbol);
 
   // State
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
@@ -59,6 +61,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'stock' | 'recipes' | 'ledger' | 'wastage' | 'reorder'>('stock');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [expandedIngredientId, setExpandedIngredientId] = useState<string | null>(null);
 
   // Pagination states for all tabs
   const [stockPage, setStockPage] = useState(1);
@@ -170,8 +173,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
 
   // Real-time WebSocket subscriptions
   useEffect(() => {
-    const branchId = localStorage.getItem('aura_branch_id') || 'branch-indiranagar-flagship';
-    const tenantId = tenant?.id || localStorage.getItem('aura_tenant_id') || 'tenant-aura-enterprise-001';
+    const branchId = getApiBranch();
+    const tenantId = tenant?.id;
+    if (!tenantId) return;
 
     const handleEvent = (payload: any) => {
       if (!payload || !payload.event) return;
@@ -244,11 +248,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
       }
     };
 
-    const unsubBranch = realtimeWS.subscribe(`branch:${branchId}:inventory`, handleEvent);
+    const unsubBranch = branchId ? realtimeWS.subscribe(`branch:${branchId}:inventory`, handleEvent) : undefined;
     const unsubTenant = realtimeWS.subscribe(`tenant:${tenantId}:inventory`, handleEvent);
 
     return () => {
-      unsubBranch();
+      unsubBranch?.();
       unsubTenant();
     };
   }, [tenant?.id]);
@@ -449,20 +453,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
   // Simulate recipe test deduction
   const handleSimulateCook = async (recipe: any) => {
     try {
-      // Mock order to trigger recipe deduction
-      const dummyOrder = {
-        id: `sim-${Date.now()}`,
-        order_number: `SIM-${Math.floor(1000 + Math.random() * 9000)}`,
-        tenant_id: tenant?.id || 'tenant-aura-enterprise-001',
-        branch_id: localStorage.getItem('aura_branch_id') || 'branch-indiranagar-flagship',
-        items: [
-          {
-            product_id: recipe.product_id,
-            product_name: recipe.product_name,
-            quantity: 1
-          }
-        ]
-      };
       // We can adjust the stock directly for each ingredient in the recipe
       for (const item of recipe.ingredients) {
         await api.post('/inventory/adjust-stock', {
@@ -505,26 +495,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 md:p-6 space-y-4 md:space-y-6 max-w-7xl mx-auto">
       {/* Top Banner & Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/20 text-white">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-aura-accentLight text-aura-accent flex items-center justify-center">
               <Boxes className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-xl md:text-2xl font-bold text-aura-text tracking-tight">
-                  Inventory & Stock Intelligence
+                  Inventory
                 </h1>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Live Sync Active
-                </span>
               </div>
               <p className="text-xs text-aura-muted mt-0.5">
-                Real-time stock depletion, recipe costing engine, batch ledger, and intelligent safety reordering.
+                Track ingredients, stock adjustments, and waste.
               </p>
             </div>
           </div>
@@ -534,7 +520,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={loadData}
-            title="Refresh Live Data"
+            aria-label="Refresh inventory" title="Refresh inventory"
             className="p-2 rounded-lg bg-aura-card hover:bg-zinc-100 dark:hover:bg-zinc-800 text-aura-muted hover:text-aura-text border border-aura-border transition-colors text-xs flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-amber-500' : ''}`} />
@@ -543,7 +529,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
 
           <button
             onClick={handleExportCSV}
-            className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
+            className="btn-secondary min-h-11"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV</span>
@@ -551,10 +537,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
 
           <button
             onClick={openAddModal}
-            className="btn-primary py-1.5 px-3 text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/10"
+            className="btn-primary min-h-11"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Raw Material</span>
+            <span>Add ingredient</span>
           </button>
         </div>
       </div>
@@ -572,610 +558,181 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
         </div>
       )}
 
-      {/* Top 5 KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 md:gap-4">
-        {/* Total Valuation */}
-        <div className="glass-card p-4 rounded-xl border border-aura-border relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-aura-muted uppercase tracking-wider">Total Stock Value</span>
-            <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
-            </div>
+      <div className="glass-card rounded-2xl p-3 sm:p-4">
+        <dl className="grid grid-cols-3 gap-2">
+          <div className="min-w-0 px-1 sm:px-2">
+            <dt className="text-xs text-aura-muted">Ingredients</dt>
+            <dd className="text-base sm:text-xl font-bold tabular-nums">{ingredients.length.toLocaleString('en-IN')}</dd>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl md:text-2xl font-black text-aura-text font-mono">
-              {currency}{analytics?.total_stock_value?.toLocaleString() || '0'}
-            </span>
+          <div className="min-w-0 border-l border-aura-border pl-2 sm:pl-4">
+            <dt className="text-xs text-aura-muted">Low stock</dt>
+            <dd className="text-base sm:text-xl font-bold tabular-nums text-aura-amber">
+              {ingredients.filter(item => item.current_stock > 0 && item.current_stock <= item.minimum_stock).length}
+            </dd>
           </div>
-          <p className="text-[10px] text-aura-muted mt-1">Across all raw pantry goods</p>
-        </div>
-
-        {/* Total SKUs */}
-        <div className="glass-card p-4 rounded-xl border border-aura-border relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-aura-muted uppercase tracking-wider">Active Materials</span>
-            <div className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400">
-              <Package className="w-4 h-4" />
-            </div>
+          <div className="min-w-0 border-l border-aura-border pl-2 sm:pl-4">
+            <dt className="text-xs text-aura-muted">Stock value</dt>
+            <dd className="text-sm sm:text-xl font-bold tabular-nums break-words">
+              {currency}{(analytics?.total_stock_value ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            </dd>
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl md:text-2xl font-black text-aura-text font-mono">
-              {ingredients.length}
-            </span>
-            <span className="text-xs text-aura-muted">SKUs</span>
-          </div>
-          <p className="text-[10px] text-aura-muted mt-1">{analytics?.healthy_stock_count || 0} in optimal range</p>
-        </div>
-
-        {/* Low Stock Alerts */}
-        <div className={`glass-card p-4 rounded-xl border transition-colors ${
-          (analytics?.low_stock_count || 0) > 0
-            ? 'border-rose-300 dark:border-rose-800 bg-rose-50/20 dark:bg-rose-950/10'
-            : 'border-aura-border'
-        }`}>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-aura-muted uppercase tracking-wider">Low Stock Warnings</span>
-            <div className={`p-1.5 rounded-lg ${
-              (analytics?.low_stock_count || 0) > 0
-                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-600 animate-pulse'
-                : 'bg-zinc-100 dark:bg-zinc-800 text-aura-muted'
-            }`}>
-              <AlertTriangle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className={`text-xl md:text-2xl font-black font-mono ${
-              (analytics?.low_stock_count || 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-aura-text'
-            }`}>
-              {analytics?.low_stock_count || 0}
-            </span>
-            <span className="text-xs text-rose-500 font-medium">Reorder needed</span>
-          </div>
-          <p className="text-[10px] text-aura-muted mt-1">{analytics?.out_of_stock_count || 0} completely out</p>
-        </div>
-
-        {/* Today's Auto Deductions */}
-        <div className="glass-card p-4 rounded-xl border border-aura-border relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-aura-muted uppercase tracking-wider">Today's Consumption</span>
-            <div className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400">
-              <ChefHat className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl md:text-2xl font-black text-aura-text font-mono">
-              {analytics?.today_deductions_qty || 0}
-            </span>
-            <span className="text-xs text-aura-muted">Units</span>
-          </div>
-          <p className="text-[10px] text-aura-muted mt-1">Real-time POS Recipe Depletions</p>
-        </div>
-
-        {/* Today's Wastage Loss */}
-        <div className="glass-card p-4 rounded-xl border border-aura-border relative overflow-hidden col-span-2 md:col-span-1">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-aura-muted uppercase tracking-wider">Wastage / Spoilage</span>
-            <div className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
-              <Flame className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-xl md:text-2xl font-black text-rose-600 dark:text-rose-400 font-mono">
-              {currency}{analytics?.today_waste_cost?.toLocaleString() || '0'}
-            </span>
-          </div>
-          <p className="text-[10px] text-aura-muted mt-1">Logged today from kitchen/bar</p>
-        </div>
+        </dl>
+        <details className="mt-3 border-t border-aura-border pt-2">
+          <summary className="text-xs cursor-pointer text-aura-secondary">Daily stock activity</summary>
+          <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3 text-xs">
+            <div><dt className="text-aura-muted">Out of stock</dt><dd>{analytics?.out_of_stock_count ?? 0}</dd></div>
+            <div><dt className="text-aura-muted">Consumed today</dt><dd>{analytics?.today_deductions_qty ?? 0}</dd></div>
+            <div><dt className="text-aura-muted">Waste value today</dt><dd>{formatAmount(analytics?.today_waste_cost ?? 0, currency)}</dd></div>
+          </dl>
+        </details>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-aura-border space-x-2 md:space-x-4 overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveTab('stock')}
-          className={`pb-3 px-3 text-xs md:text-sm font-semibold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'stock'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-aura-muted hover:text-aura-text'
-          }`}
-        >
-          <Boxes className="w-4 h-4" />
-          <span>Live Stock Tracker</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-zinc-100 dark:bg-zinc-800 text-aura-muted">
-            {ingredients.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('recipes')}
-          className={`pb-3 px-3 text-xs md:text-sm font-semibold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'recipes'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-aura-muted hover:text-aura-text'
-          }`}
-        >
-          <ChefHat className="w-4 h-4" />
-          <span>Recipe Stock Depletion Linkage</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-zinc-100 dark:bg-zinc-800 text-aura-muted">
-            {recipes.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('reorder')}
-          className={`pb-3 px-3 text-xs md:text-sm font-semibold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'reorder'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-aura-muted hover:text-aura-text'
-          }`}
-        >
-          <ShoppingCart className="w-4 h-4" />
-          <span>Smart Reorder Forecast</span>
-          {reorders.length > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500 text-white font-bold animate-pulse">
-              {reorders.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('ledger')}
-          className={`pb-3 px-3 text-xs md:text-sm font-semibold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'ledger'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-aura-muted hover:text-aura-text'
-          }`}
-        >
-          <History className="w-4 h-4" />
-          <span>Real-Time Audit Ledger</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('wastage')}
-          className={`pb-3 px-3 text-xs md:text-sm font-semibold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'wastage'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-              : 'border-transparent text-aura-muted hover:text-aura-text'
-          }`}
-        >
-          <Flame className="w-4 h-4" />
-          <span>Wastage & Loss Prevention</span>
-        </button>
-      </div>
-
+      <nav className="grid grid-cols-5 sm:flex sm:flex-wrap gap-1 sm:gap-1.5" aria-label="Inventory sections">
+        {([
+          { id: 'stock', title: 'Stock', Icon: Boxes },
+          { id: 'recipes', title: 'Recipes', Icon: ChefHat },
+          { id: 'reorder', title: 'Reorder', Icon: ShoppingCart },
+          { id: 'ledger', title: 'History', Icon: History },
+          { id: 'wastage', title: 'Waste', Icon: Flame },
+        ] as const).map(({ id, title, Icon }) => (
+          <button type="button" key={id} onClick={() => setActiveTab(id)} aria-current={activeTab === id ? 'page' : undefined}
+            className={`min-h-11 px-0.5 sm:px-4 py-1 rounded-lg flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-xs border ${activeTab === id ? 'bg-aura-action border-transparent text-white' : 'bg-aura-card border-aura-border text-aura-secondary hover:bg-aura-dark'}`}>
+            <Icon size={16} className="shrink-0" aria-hidden="true" /> {title}
+          </button>
+        ))}
+      </nav>
       {/* TAB 1: LIVE STOCK TRACKER */}
       {activeTab === 'stock' && (
         <div className="space-y-4">
-          {/* Filter & Search Bar */}
-          <div className="glass-card p-3 md:p-4 rounded-xl border border-aura-border space-y-3">
-            <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
-              {/* Search */}
-              <div className="relative w-full md:w-80">
-                <Search className="w-4 h-4 text-aura-muted absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Search ingredient by name, code, storage..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-aura-bg border border-aura-border text-xs text-aura-text placeholder:text-aura-muted focus:outline-none focus:border-amber-500"
-                />
-                {search && (
-                  <button onClick={() => setSearch('')} className="absolute right-2.5 top-2.5 text-aura-muted hover:text-aura-text">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Status Filter Buttons */}
-              <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto no-scrollbar">
-                <button
-                  onClick={() => setStockStatusFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                    stockStatusFilter === 'all'
-                      ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 shadow-sm'
-                      : 'bg-aura-card text-aura-muted hover:text-aura-text border border-aura-border'
-                  }`}
-                >
-                  All ({ingredients.length})
-                </button>
-                <button
-                  onClick={() => setStockStatusFilter('low')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition-all ${
-                    stockStatusFilter === 'low'
-                      ? 'bg-rose-500 text-white shadow-sm'
-                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800'
-                  }`}
-                >
-                  <AlertTriangle className="w-3 h-3" />
-                  <span>Low Stock ({ingredients.filter((i) => i.current_stock <= i.minimum_stock).length})</span>
-                </button>
-                <button
-                  onClick={() => setStockStatusFilter('out_of_stock')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                    stockStatusFilter === 'out_of_stock'
-                      ? 'bg-zinc-800 text-rose-300 font-bold shadow-sm'
-                      : 'bg-aura-card text-aura-muted hover:text-aura-text border border-aura-border'
-                  }`}
-                >
-                  Out of Stock ({ingredients.filter((i) => i.current_stock <= 0).length})
-                </button>
-
-                {/* Grid / Table switch */}
-                <div className="hidden sm:flex items-center border border-aura-border rounded-lg overflow-hidden ml-2">
-                  <button
-                    onClick={() => setViewMode('table')}
-                    className={`p-1.5 ${viewMode === 'table' ? 'bg-zinc-200 dark:bg-zinc-800 text-aura-text' : 'text-aura-muted'}`}
-                  >
-                    <ListIcon className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setViewMode('grid')}
-                    className={`p-1.5 ${viewMode === 'grid' ? 'bg-zinc-200 dark:bg-zinc-800 text-aura-text' : 'text-aura-muted'}`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+          <div className="glass-card p-3 rounded-xl grid gap-2 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto]">
+            <div className="relative min-w-0">
+              <Search className="w-4 h-4 text-aura-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input type="search" aria-label="Search ingredients" placeholder="Search ingredients" value={search}
+                onChange={event => setSearch(event.target.value)}
+                className="input-base min-h-11 !pl-9" />
             </div>
-
-            {/* Category Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                    selectedCategory === cat
-                      ? 'bg-amber-500 text-white shadow-sm shadow-amber-500/20'
-                      : 'bg-aura-card text-aura-muted hover:text-aura-text border border-aura-border'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-2 min-w-0">
+              <select aria-label="Ingredient category" value={selectedCategory} onChange={event => setSelectedCategory(event.target.value)}
+                className="input-base min-h-11 min-w-0 truncate">
+                {categories.map(category => <option key={category} value={category}>{category === 'All' ? 'Categories' : category}</option>)}
+              </select>
+              <select aria-label="Stock status" value={stockStatusFilter} onChange={event => setStockStatusFilter(event.target.value as typeof stockStatusFilter)}
+                className="input-base min-h-11 min-w-0">
+                <option value="all">All stock</option>
+                <option value="low">Low stock</option>
+                <option value="out_of_stock">Out of stock</option>
+                <option value="optimal">In stock</option>
+              </select>
+            </div>
+            <div className="hidden md:flex items-center gap-1" aria-label="Stock display">
+              <button type="button" className="btn-secondary min-h-11 min-w-11 justify-center" aria-label="List view"
+                aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')}><ListIcon size={16} aria-hidden="true" /></button>
+              <button type="button" className="btn-secondary min-h-11 min-w-11 justify-center" aria-label="Grid view"
+                aria-pressed={viewMode === 'grid'} onClick={() => setViewMode('grid')}><LayoutGrid size={16} aria-hidden="true" /></button>
             </div>
           </div>
 
-          {/* TABLE VIEW */}
-          {viewMode === 'table' && (
-            <div className="glass-card rounded-xl border border-aura-border overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-aura-border bg-zinc-50 dark:bg-zinc-900/70 text-aura-muted uppercase text-[10px] tracking-wider font-semibold">
-                      <th className="p-3">SKU / Item</th>
-                      <th className="p-3">Category & Location</th>
-                      <th className="p-3">Stock Left & Visual Level</th>
-                      <th className="p-3">Safety Min / Max</th>
-                      <th className="p-3">Unit Cost & Asset Value</th>
-                      <th className="p-3">Est. Runout</th>
-                      <th className="p-3 text-right">Instant Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-aura-border">
-                    {filteredIngredients.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="p-8 text-center text-aura-muted">
-                          <Package className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                          <p className="font-semibold">No raw materials match your criteria</p>
-                          <p className="text-[11px] mt-1">Try resetting the filter or add a new ingredient</p>
-                        </td>
-                      </tr>
-                    ) : (
-                      paginatedIngredients.map((item) => {
-                        const isFlashing = recentlyUpdatedIds.has(item.id);
-                        const isLow = item.current_stock <= item.minimum_stock;
-                        const isOut = item.current_stock <= 0;
-                        const maxCap = item.maximum_stock || 100;
-                        const pct = Math.min(100, Math.round((item.current_stock / maxCap) * 100));
-
-                        let progressColor = 'bg-emerald-500';
-                        if (isOut) progressColor = 'bg-zinc-400';
-                        else if (isLow) progressColor = 'bg-rose-500';
-                        else if (pct < 40) progressColor = 'bg-amber-500';
-
-                        return (
-                          <tr
-                            key={item.id}
-                            className={`hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40 transition-all ${
-                              isFlashing ? 'bg-amber-100/50 dark:bg-amber-950/40 ring-1 ring-amber-400' : ''
-                            }`}
-                          >
-                            {/* Name & Code */}
-                            <td className="p-3">
-                              <div className="flex items-center gap-2">
-                                <div>
-                                  <div className="font-bold text-aura-text flex items-center gap-1.5">
-                                    <span>{item.name}</span>
-                                    {isOut ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase bg-rose-600 text-white">
-                                        OUT OF STOCK
-                                      </span>
-                                    ) : isLow ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800">
-                                        LOW STOCK
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <span className="text-[10px] font-mono text-aura-muted">{item.code}</span>
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* Category & Location */}
-                            <td className="p-3">
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-zinc-100 dark:bg-zinc-800 text-aura-secondary">
-                                {item.category}
-                              </span>
-                              <div className="text-[10px] text-aura-muted mt-0.5">{item.storage_location || 'Main Pantry'}</div>
-                            </td>
-
-                            {/* Stock Left & Visual Meter */}
-                            <td className="p-3 min-w-[180px]">
-                              <div className="flex items-center justify-between mb-1">
-                                <span className={`font-mono text-xs font-bold ${
-                                  isOut ? 'text-rose-600 font-extrabold' : isLow ? 'text-rose-500 font-bold' : 'text-aura-text'
-                                }`}>
-                                  {item.current_stock} {item.unit} left
-                                </span>
-                                <span className="text-[10px] font-mono text-aura-muted">{pct}%</span>
-                              </div>
-                              <div className="w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full ${progressColor} transition-all duration-500 rounded-full`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            </td>
-
-                            {/* Safety Min / Max */}
-                            <td className="p-3 font-mono text-[11px] text-aura-muted">
-                              <div>Min: <span className="text-aura-text font-semibold">{item.minimum_stock} {item.unit}</span></div>
-                              <div>Max: {maxCap} {item.unit}</div>
-                            </td>
-
-                            {/* Unit Cost & Total Value */}
-                            <td className="p-3 font-mono text-[11px]">
-                              <div className="font-semibold text-aura-text">
-                                {currency}{item.unit_cost} / {item.unit}
-                              </div>
-                              <div className="text-[10px] text-aura-muted">
-                                Value: {currency}{(item.current_stock * item.unit_cost).toLocaleString()}
-                              </div>
-                            </td>
-
-                            {/* Estimated Runout */}
-                            <td className="p-3 text-[11px]">
-                              {isOut ? (
-                                <span className="text-rose-600 font-bold">Depleted</span>
-                              ) : isLow ? (
-                                <span className="text-rose-500 font-semibold flex items-center gap-1">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  ~{item.days_left_est || '1.2'} days left
-                                </span>
-                              ) : (
-                                <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                                  ~{item.days_left_est || '6.5'} days left
-                                </span>
-                              )}
-                            </td>
-
-                            {/* Actions */}
-                            <td className="p-3 text-right">
-                              <div className="flex items-center justify-end gap-1.5">
-                                {/* Quick +10 */}
-                                <button
-                                  onClick={() => handleQuickAdd(item, 10)}
-                                  title={`Quick Add 10 ${item.unit}`}
-                                  className="px-2 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold hover:bg-emerald-100"
-                                >
-                                  +10
-                                </button>
-
-                                {/* Adjust */}
-                                <button
-                                  onClick={() => {
-                                    setSelectedIng(item);
-                                    setAdjustData({
-                                      quantity: 0,
-                                      transaction_type: 'stock_in',
-                                      unit_cost: item.unit_cost,
-                                      notes: ''
-                                    });
-                                    setShowAdjustModal(true);
-                                  }}
-                                  className="btn-secondary py-1 px-2 text-[10px]"
-                                >
-                                  Adjust
-                                </button>
-
-                                {/* Wastage */}
-                                <button
-                                  onClick={() => {
-                                    setSelectedIng(item);
-                                    setWastageData({
-                                      quantity: 0,
-                                      reason: 'damaged',
-                                      notes: ''
-                                    });
-                                    setShowWastageModal(true);
-                                  }}
-                                  className="p-1 rounded-md text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                                  title="Log Waste"
-                                >
-                                  <Flame className="w-3.5 h-3.5" />
-                                </button>
-
-                                {/* Edit */}
-                                <button
-                                  onClick={() => openEditModal(item)}
-                                  className="p-1 rounded-md text-aura-muted hover:text-aura-text hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                                  title="Edit Material"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-
-                                {/* Delete */}
-                                <button
-                                  onClick={() => handleDeleteIngredient(item.id, item.name)}
-                                  className="p-1 rounded-md text-aura-muted hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                                  title="Archive Material"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+          <div className="space-y-3">
+            {!paginatedIngredients.length && (
+              <div className="glass-card rounded-xl p-8 text-center text-aura-muted">
+                <Package className="w-8 h-8 mx-auto mb-2" aria-hidden="true" />
+                <p>No ingredients match your filters.</p>
               </div>
+            )}
 
-              {/* Table pagination */}
-              <Pagination
-                currentPage={stockPage}
-                totalItems={filteredIngredients.length}
-                pageSize={stockPageSize}
-                onPageChange={setStockPage}
-                onPageSizeChange={setStockPageSize}
-                pageSizeOptions={[5, 10, 20, 50]}
-                itemLabel="ingredients"
-              />
-            </div>
-          )}
+            <ul className={viewMode === 'grid' ? 'grid grid-cols-1 xl:grid-cols-2 gap-3' : 'glass-card rounded-xl divide-y divide-aura-border'}>
+              {paginatedIngredients.map(item => {
+                const isOut = item.current_stock <= 0;
+                const isLow = !isOut && item.current_stock <= item.minimum_stock;
+                const percent = item.maximum_stock && item.maximum_stock > 0
+                  ? Math.max(0, Math.min(100, Math.round(item.current_stock / item.maximum_stock * 100)))
+                  : null;
+                const expanded = expandedIngredientId === item.id;
 
-          {/* GRID VIEW */}
-          {viewMode === 'grid' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {paginatedIngredients.map((item) => {
-                  const isFlashing = recentlyUpdatedIds.has(item.id);
-                  const isLow = item.current_stock <= item.minimum_stock;
-                  const isOut = item.current_stock <= 0;
-                  const maxCap = item.maximum_stock || 100;
-                  const pct = Math.min(100, Math.round((item.current_stock / maxCap) * 100));
-
-                  let progressColor = 'bg-emerald-500';
-                  if (isOut) progressColor = 'bg-zinc-400';
-                  else if (isLow) progressColor = 'bg-rose-500';
-                  else if (pct < 40) progressColor = 'bg-amber-500';
-
-                  return (
-                    <div
-                      key={item.id}
-                      className={`glass-card p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
-                        isFlashing
-                          ? 'border-amber-400 bg-amber-50/20 dark:bg-amber-950/30'
-                          : isLow
-                          ? 'border-rose-300 dark:border-rose-800 bg-rose-50/10'
-                          : 'border-aura-border'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <span className="text-[10px] font-mono text-aura-muted">{item.code}</span>
-                            <h3 className="font-bold text-sm text-aura-text">{item.name}</h3>
-                            <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 text-aura-secondary">
-                              {item.category} • {item.storage_location || 'Main Pantry'}
-                            </span>
-                          </div>
-                          {isOut ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-rose-600 text-white">
-                              OUT
-                            </span>
-                          ) : isLow ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400">
-                              LOW
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {/* Stock Left Big Numbers */}
-                        <div className="mt-3 p-3 rounded-lg bg-aura-bg/60 border border-aura-border space-y-2">
-                          <div className="flex justify-between items-baseline">
-                            <span className="text-xs text-aura-muted font-medium">Stock Left:</span>
-                            <span className={`text-lg font-black font-mono ${
-                              isOut ? 'text-rose-600' : isLow ? 'text-rose-500' : 'text-aura-text'
-                            }`}>
-                              {item.current_stock} <span className="text-xs font-normal">{item.unit}</span>
-                            </span>
-                          </div>
-
-                          {/* Progress Bar */}
-                          <div className="w-full h-2 bg-zinc-200 dark:bg-zinc-700 rounded-full overflow-hidden">
-                            <div className={`h-full ${progressColor} transition-all`} style={{ width: `${pct}%` }} />
-                          </div>
-
-                          <div className="flex justify-between text-[10px] text-aura-muted font-mono">
-                            <span>Min: {item.minimum_stock} {item.unit}</span>
-                            <span>Max: {maxCap} {item.unit} ({pct}%)</span>
-                          </div>
-                        </div>
-
-                        {/* Cost Info */}
-                        <div className="mt-2 flex justify-between text-xs text-aura-secondary font-mono">
-                          <span>Cost: {currency}{item.unit_cost}/{item.unit}</span>
-                          <span>Total: {currency}{(item.current_stock * item.unit_cost).toLocaleString()}</span>
-                        </div>
+                return (
+                  <li key={item.id} className={`p-3 sm:p-4 min-w-0 ${viewMode === 'grid' ? 'glass-card rounded-xl' : ''} ${recentlyUpdatedIds.has(item.id) ? 'bg-aura-primaryLight' : ''}`}>
+                    <div className={`grid gap-3 items-center ${viewMode === 'table' ? 'md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]' : ''}`}>
+                      <div className="min-w-0">
+                        <h3 className="text-sm break-words">{item.name}</h3>
+                        <p className="text-xs text-aura-muted mt-0.5">
+                          {[item.category, item.storage_location].filter(Boolean).join(' · ')}
+                        </p>
                       </div>
 
-                      {/* Card Actions */}
-                      <div className="pt-2 border-t border-aura-border flex items-center justify-between">
-                        <button
-                          onClick={() => handleQuickAdd(item, 10)}
-                          className="px-2.5 py-1 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 text-xs font-bold hover:bg-emerald-100"
-                        >
-                          +10 {item.unit}
-                        </button>
-
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => {
-                              setSelectedIng(item);
-                              setAdjustData({
-                                quantity: 0,
-                                transaction_type: 'stock_in',
-                                unit_cost: item.unit_cost,
-                                notes: ''
-                              });
-                              setShowAdjustModal(true);
-                            }}
-                            className="btn-secondary py-1 px-2.5 text-xs"
-                          >
-                            Adjust
-                          </button>
-                          <button
-                            onClick={() => {
-                              setSelectedIng(item);
-                              setShowWastageModal(true);
-                            }}
-                            className="p-1.5 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950"
-                          >
-                            <Flame className="w-4 h-4" />
-                          </button>
+                      <div className="min-w-0">
+                        <div className="flex items-center flex-wrap gap-x-2 gap-y-1">
+                          <strong className="text-sm tabular-nums">{item.current_stock} {item.unit}</strong>
+                          {isOut && <span className="badge-danger">Out of stock</span>}
+                          {isLow && <span className="badge-warning">Low stock</span>}
                         </div>
+                        {percent !== null && (
+                          <div className="h-1.5 rounded-full bg-aura-dark mt-1.5 max-w-xs"
+                            role="meter" aria-label="Stock as a percentage of maximum" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                            <div className={`h-full rounded-full ${isLow ? 'bg-aura-amber' : 'bg-aura-emerald'}`} style={{ width: `${percent}%` }} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="btn-secondary min-h-11 text-aura-blue" onClick={() => {
+                          setSelectedIng(item);
+                          setAdjustData({ quantity: 0, transaction_type: 'stock_in', unit_cost: item.unit_cost, notes: '' });
+                          setShowAdjustModal(true);
+                        }}>
+                          <Sliders size={16} aria-hidden="true" /> Adjust stock
+                        </button>
+                        <button type="button" className="btn-ghost min-h-11" aria-expanded={expanded}
+                          onClick={() => setExpandedIngredientId(expanded ? null : item.id)}>
+                          Details <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
 
-              {/* Grid Pagination */}
-              <div className="glass-card rounded-xl border border-aura-border overflow-hidden">
-                <Pagination
-                  currentPage={stockPage}
-                  totalItems={filteredIngredients.length}
-                  pageSize={stockPageSize}
-                  onPageChange={setStockPage}
-                  onPageSizeChange={setStockPageSize}
-                  pageSizeOptions={[6, 9, 12, 24]}
-                  itemLabel="ingredients"
-                />
-              </div>
-            </div>
-          )}
+                    {expanded && (
+                      <div className="rounded-xl border border-aura-border bg-aura-bg p-3 mt-3 space-y-3">
+                        <dl className="grid grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                          <div><dt className="text-aura-muted">Item code</dt><dd className="break-all">{item.code || '—'}</dd></div>
+                          <div><dt className="text-aura-muted">Unit cost</dt><dd>{formatAmount(item.unit_cost, currency)} / {item.unit}</dd></div>
+                          <div><dt className="text-aura-muted">Stock value</dt><dd>{formatAmount(item.current_stock * item.unit_cost, currency)}</dd></div>
+                          <div><dt className="text-aura-muted">Reorder level</dt><dd>{item.minimum_stock} {item.unit}</dd></div>
+                          <div><dt className="text-aura-muted">Max stock</dt><dd>{item.maximum_stock ? `${item.maximum_stock} ${item.unit}` : '—'}</dd></div>
+                          <div><dt className="text-aura-muted">Estimated runout</dt><dd>{isOut ? 'Depleted' : item.days_left_est != null ? `${item.days_left_est} days` : '—'}</dd></div>
+                        </dl>
+                        <div className="flex flex-wrap gap-2 pt-2 border-t border-aura-border">
+                          <button type="button" className="btn-secondary min-h-11" onClick={() => handleQuickAdd(item, 10)}>
+                            <Plus size={16} aria-hidden="true" /> Add 10 {item.unit}
+                          </button>
+                          <button type="button" className="btn-secondary min-h-11" onClick={() => openEditModal(item)}>
+                            <Edit3 size={16} aria-hidden="true" /> Edit
+                          </button>
+                          <button type="button" className="btn-secondary min-h-11" onClick={() => {
+                            setSelectedIng(item);
+                            setWastageData({ quantity: 0, reason: 'damaged', notes: '' });
+                            setShowWastageModal(true);
+                          }}>
+                            <Flame size={16} aria-hidden="true" /> Log waste
+                          </button>
+                          <button type="button" className="btn-ghost min-h-11 text-aura-rose" onClick={() => handleDeleteIngredient(item.id, item.name)}>
+                            <Trash2 size={16} aria-hidden="true" /> Archive
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+
+            <Pagination
+              currentPage={stockPage}
+              totalItems={filteredIngredients.length}
+              pageSize={stockPageSize}
+              onPageChange={setStockPage}
+              onPageSizeChange={setStockPageSize}
+              pageSizeOptions={[6, 10, 15, 25]}
+              itemLabel="ingredients"
+            />
+          </div>
         </div>
       )}
 
@@ -1405,7 +962,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
                 <span>Live Inventory Movement & Audit Ledger</span>
               </h3>
               <p className="text-xs text-aura-muted mt-0.5">
-                Complete tamper-proof audit trail of stock-ins, recipe depletions from POS, kitchen wastage, and manual counts.
+                See every stock delivery, sale, waste entry, and manual adjustment.
               </p>
             </div>
             <span className="text-xs text-aura-muted font-mono">{transactions.length} entries recorded</span>
@@ -1710,7 +1267,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-rose-500 mb-1 block">Safety Min (Reorder)</label>
+                  <label className="font-semibold text-rose-500 mb-1 block">Reorder when stock reaches</label>
                   <input
                     type="number"
                     step="any"
@@ -1781,7 +1338,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onNavigate }) => {
             <div className="flex items-center justify-between pb-3 border-b border-aura-border">
               <div>
                 <h3 className="font-bold text-base text-aura-text">Adjust Stock: {selectedIng.name}</h3>
-                <p className="text-xs text-aura-muted">Current Stock Left: <span className="font-bold text-aura-text font-mono">{selectedIng.current_stock} {selectedIng.unit}</span></p>
+                <p className="text-xs text-aura-muted">Current Stock remaining: <span className="font-bold text-aura-text font-mono">{selectedIng.current_stock} {selectedIng.unit}</span></p>
               </div>
               <button onClick={() => setShowAdjustModal(false)} className="p-1 text-aura-muted hover:text-aura-text">
                 <X className="w-4 h-4" />

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from typing import Optional, List, Dict, Any
 from app.models.menu import VariantOption, ModifierOption
 
@@ -46,6 +46,10 @@ class ProductUpdate(BaseModel):
     spice_level: Optional[int] = None
     prep_time_minutes: Optional[int] = None
     kitchen_station: Optional[str] = None
+
+
+class ProductAvailability(BaseModel):
+    is_available: StrictBool
 
 class ModifierGroupCreate(BaseModel):
     name: str
